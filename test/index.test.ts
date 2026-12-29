@@ -1,8 +1,8 @@
-// Runs the real server, in a copy of the project with a deck of its own.
+// Runs the real server and scripts, in a copy of the project with a deck of its own.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,7 +16,7 @@ const project = fileURLToPath(new URL('..', import.meta.url));
 function copyProject(t: TestContext): string {
   const folder = mkdtempSync(join(tmpdir(), 'suzuri-'));
   t.after(() => rmSync(folder, { recursive: true }));
-  for (const name of ['package.json', 'server', 'shared']) {
+  for (const name of ['package.json', 'server', 'shared', 'scripts']) {
     cpSync(join(project, name), join(folder, name), { recursive: true });
   }
   for (const name of ['data/decks', 'dist']) mkdirSync(join(folder, name), { recursive: true });
@@ -53,13 +53,15 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-test('runs under systemd: address, health and a clean stop', { timeout: 20_000 }, async (t) => {
+test('runs under systemd: address, health, saved writing and a clean stop', { timeout: 20_000 }, async (t) => {
   const folder = copyProject(t);
+  const state = join(folder, 'state');
   writeFileSync(join(folder, 'version'), 'abc123\n');
   const port = await freePort();
   const { child, says, ended } = run(t, folder, ['server/index.ts', '--local'], {
     HOST: '127.0.0.1',
     PORT: String(port),
+    STATE_DIRECTORY: state,
   });
   await says(`Listening on http://127.0.0.1:${port}`);
   const health = await fetch(`http://127.0.0.1:${port}/healthz`);
@@ -82,4 +84,32 @@ test('runs under systemd: address, health and a clean stop', { timeout: 20_000 }
   });
   assert.deepEqual(await ended, [0, null]);
   await says('final scores** (試し, first to 5)\n1. <@guest-1>: 1');
+  assert.deepEqual(JSON.parse(readFileSync(join(state, 'samples/refused.jsonl'), 'utf8')), { answers: ['山'], boxes });
+});
+
+test('fetches saved writing without losing any', async (t) => {
+  const folder = copyProject(t);
+  const bin = join(folder, 'bin');
+  const saved = join(folder, 'data/samples/refused.jsonl');
+  mkdirSync(bin);
+  writeFileSync(join(folder, 'server.jsonl'), '{"on":"both"}\n{"on":"server"}\n');
+  writeFileSync(join(bin, 'ssh'), '#!/bin/sh\necho "$@" > ssh.txt\nexec cat server.jsonl\n', { mode: 0o755 });
+  const fetchSamples = async () => {
+    const { ended } = run(t, folder, ['scripts/get-samples.ts'], { PATH: `${bin}:${process.env.PATH}` });
+    return (await ended)[0];
+  };
+
+  assert.equal(await fetchSamples(), 0);
+  assert.equal(readFileSync(saved, 'utf8'), '{"on":"both"}\n{"on":"server"}\n');
+  assert.equal(readFileSync(join(folder, 'ssh.txt'), 'utf8'), 'suzuri doas cat /var/lib/suzuri/samples/refused.jsonl\n');
+
+  writeFileSync(saved, '{"on":"PC"}\n{"on":"both"}\n');
+  for (let i = 0; i < 2; i++) {
+    assert.equal(await fetchSamples(), 0);
+    assert.equal(readFileSync(saved, 'utf8'), '{"on":"PC"}\n{"on":"both"}\n{"on":"server"}\n');
+  }
+
+  writeFileSync(join(bin, 'ssh'), '#!/bin/sh\necho \'{"half\'\nexit 255\n');
+  assert.equal(await fetchSamples(), 1);
+  assert.equal(readFileSync(saved, 'utf8'), '{"on":"PC"}\n{"on":"both"}\n{"on":"server"}\n');
 });

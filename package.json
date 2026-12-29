@@ -7,6 +7,7 @@
     "dev": "vite build && node server/index.ts --local",
     "typecheck": "tsc --noEmit",
     "get-model": "node scripts/get-model.ts",
+    "get-samples": "node scripts/get-samples.ts",
     "benchmark": "node scripts/benchmark.ts",
     "samples": "vite build && node scripts/collect-samples.ts",
     "build-kanji": "node scripts/build-kanji.ts",

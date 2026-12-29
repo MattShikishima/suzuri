@@ -1,5 +1,6 @@
 // The quiz server. With --local it runs without Discord, for testing.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import type { FlatStroke } from '../shared/protocol.ts';
@@ -61,13 +62,15 @@ if (!local) {
 /** scripts/deploy.sh writes this file into each release. */
 const versionFile = new URL('../version', import.meta.url);
 const version = existsSync(versionFile) ? readFileSync(versionFile, 'utf8').trim() : 'dev';
+/** systemd names a folder that stays when a new release comes. */
+const lasting = process.env.STATE_DIRECTORY || fileURLToPath(new URL('../data', import.meta.url));
 
 /** Keep writing that was wrongly refused, for scripts/benchmark.ts. */
 function saveRefused({ answers, mistake }: Question, boxes: FlatStroke[][]): void {
   try {
-    const folder = new URL('../data/samples/', import.meta.url);
+    const folder = join(lasting, 'samples');
     mkdirSync(folder, { recursive: true });
-    appendFileSync(new URL('refused.jsonl', folder), `${JSON.stringify({ answers, mistake, boxes })}\n`);
+    appendFileSync(join(folder, 'refused.jsonl'), `${JSON.stringify({ answers, mistake, boxes })}\n`);
   } catch (error) {
     console.error('Could not save the refused writing:', error);
   }

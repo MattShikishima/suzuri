@@ -171,7 +171,8 @@ the kanji it shows. They are saved in `data/samples`, which git ignores.
 Answers that got the point through 合ってるはず are test cases too, and the benchmark
 counts how many of them are accepted now. `npm run dev` saves them there as well.
 `npm start` only saves your own, and only if you set `SAVE_SAMPLES_OF` in `.env` to
-your Discord user ID. Other players' writing is never saved.
+your Discord user ID. Other players' writing is never saved. A quiz on a server
+saves it there; `npm run get-samples` copies it here, and needs an SSH alias `suzuri`.
 
 ## Stroke data
 
