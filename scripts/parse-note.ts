@@ -1,4 +1,5 @@
 import type { Question } from '../server/questions.ts';
+import { SPELLINGS } from './spellings.ts';
 
 const ENTITIES: Record<string, string> = { nbsp: ' ', lt: '<', gt: '>', quot: '"', amp: '&', '#x27': "'" };
 
@@ -128,7 +129,7 @@ function parseWriting(field: Field): Question | null {
     reading: gap,
     after: asked.slice(lead!.length + gap.length) + after,
     ...(note && { choices: note }),
-    answers: [kanji],
+    answers: [kanji, ...(SPELLINGS.get(`${kanji}/${gap}`) ?? [])],
     meaning: `${word}（${reading}）\n${plain(field('Meaning')).replace(/\s*\n\s*/g, '\n')}`.trim(),
   };
 }

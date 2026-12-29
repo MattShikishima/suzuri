@@ -124,6 +124,15 @@ test('asks for the kanji of an underlined word', () => {
   assert.deepEqual([parse(polite)!.before, parse(polite)!.reading, parse(polite)!.answers], ['お', 'せわ', ['世話']]);
 });
 
+test('accepts other spellings of the same word', () => {
+  const answers = (reading: string, rest: string) => {
+    const [front, back] = [`<u>${reading}${rest}</u>`, `<u>覚${rest}</u>`];
+    return parse({ Kanji: `覚${rest}`, Kana: reading + rest, SentenceFront: front, SentenceBack: back })!.answers;
+  };
+  assert.deepEqual(answers('おぼ', 'える'), ['覚', '憶']);
+  assert.deepEqual(answers('さ', 'ます'), ['覚', '醒']);
+});
+
 test('uses the dictionary form when the back has no underline', () => {
   const question = parse({ ...writing, SentenceFront: 'よく<u>しらべて</u>', SentenceBack: 'よく調べて' })!;
   assert.deepEqual([question.before, question.reading, question.after], ['よく', 'しら', 'べて']);
