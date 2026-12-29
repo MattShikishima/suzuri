@@ -106,6 +106,8 @@ function show(next: GameView): void {
 }
 
 function showPrompt({ phase, prompt, settings }: GameView): void {
+  byId('choices').textContent = prompt?.choices ?? '';
+  byId('choices').hidden = !prompt?.choices;
   if (!prompt) {
     const title = phase === 'over' ? 'Quiz over' : '書き取り';
     byId('prompt').textContent = `${title}: ${describeRules(settings)}`;

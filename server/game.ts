@@ -9,7 +9,7 @@ import {
 } from '../shared/protocol.ts';
 import { compact } from './compact.ts';
 import type { Grade } from './grade.ts';
-import { shuffled, type Question } from './questions.ts';
+import { shuffled, type Deck, type Question } from './questions.ts';
 
 /** Time left for everyone else once somebody has the answer. */
 export const AFTER_FIRST = 15_000;
@@ -28,7 +28,7 @@ export interface Summary {
 }
 
 export interface GameOptions {
-  questions: (deck: string) => readonly Question[];
+  questions: (deck: string) => Deck['questions'];
   /** Looked up when a game starts, so /kakitori can change them in between. */
   settings: () => Settings;
   grade: (boxes: FlatStroke[][], answers: readonly string[]) => Grade;
@@ -47,7 +47,7 @@ export class Game {
   #settings: Settings;
   #phase: Phase = 'lobby';
   #players = new Map<string, PlayerView>();
-  #queue: Question[] = [];
+  #queue: Deck['questions'] = [];
   #question: Question | null = null;
   #number = 0;
   #asked: Summary['questions'] = [];
@@ -175,7 +175,12 @@ export class Game {
       settings: this.#playing ? this.#settings : this.#options.settings(),
       number: this.#number,
       remaining: this.#playing ? this.#remaining : null,
-      prompt: question && { before: question.before, reading: question.reading, after: question.after },
+      prompt: question && {
+        before: question.before,
+        reading: question.reading,
+        after: question.after,
+        choices: question.choices,
+      },
       answer:
         question && this.#phase === 'reveal'
           ? {
@@ -200,7 +205,8 @@ export class Game {
 
   #ask(): void {
     if (!this.#queue.length) this.#queue = shuffled(this.#options.questions(this.#settings.deck));
-    this.#question = this.#queue.pop()!;
+    const ways = [this.#queue.pop()!].flat();
+    this.#question = ways[Math.floor(Math.random() * ways.length)]!;
     this.#number++;
     this.#tried = false;
     this.#writing.clear();

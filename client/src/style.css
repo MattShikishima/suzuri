@@ -31,6 +31,16 @@ header {
 }
 #clock { margin: 0; white-space: nowrap; font-size: 1.4rem; color: #949ba4; font-variant-numeric: tabular-nums; }
 #clock.soon { color: #f0b232; }
+#choices {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 0.6rem 1rem;
+  border: 1px solid #4e5058;
+  border-radius: 8px;
+  font-size: 1.15rem;
+  line-height: 1.7;
+  white-space: pre-line;
+}
 /* Boxes stay big enough for dense kanji and wrap when they run out of room. */
 #boxes {
   display: grid;
@@ -38,6 +48,8 @@ header {
   gap: 0.75rem;
 }
 .box { position: relative; max-width: max(14rem, 100dvh - 11rem); }
+/* Make room for the choices, so Submit stays in view. */
+#choices:not([hidden]) ~ .writing .box { max-width: max(14rem, 100dvh - 17rem); }
 canvas {
   display: block;
   width: 100%;
@@ -88,7 +100,14 @@ button:disabled { opacity: 0.5; cursor: default; }
 #writing svg { flex: 1; min-width: 0; max-width: 13rem; aspect-ratio: 1; border-radius: 8px; background: #fbfaf5; }
 #writing polyline { fill: none; stroke: #1b1b1f; stroke-linecap: round; stroke-linejoin: round; }
 #word { margin: 0 0 0.5rem; font-size: 1.2rem; }
-#meaning { margin: 0.75rem 0 1.5rem; line-height: 1.7; white-space: pre-line; }
+/* Long meanings scroll, so the scores stay in view. */
+#meaning {
+  margin: 0.75rem 0 1.5rem;
+  max-height: max(12rem, 100dvh - 26rem);
+  overflow-y: auto;
+  line-height: 1.7;
+  white-space: pre-line;
+}
 #players { margin: 0 0 1rem; padding: 0; list-style: none; }
 #players li { display: flex; gap: 0.75rem; padding: 0.4rem 0; border-top: 1px solid #35373c; }
 #players .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -102,6 +121,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 @media (max-width: 44rem) {
   main { grid-template-columns: minmax(0, 1fr); }
   #prompt { font-size: 1.4rem; }
+  #meaning { max-height: none; }
 }
 /* Leave the writing on show, but make clear it can't be changed. */
 .locked canvas { cursor: default; opacity: 0.85; }

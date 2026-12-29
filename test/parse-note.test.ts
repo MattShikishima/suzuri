@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseNote } from '../scripts/parse-note.ts';
 
-const parse = (fields: Record<string, string>) => parseNote((name) => fields[name] ?? '');
+const parseAll = (fields: Record<string, string>) => parseNote((name) => fields[name] ?? '');
+const parse = (fields: Record<string, string>) => {
+  const question = parseAll(fields);
+  assert.ok(!Array.isArray(question));
+  return question;
+};
 
 test('reads a note', () => {
   assert.deepEqual(
@@ -45,6 +50,42 @@ test('reads a 対類 note', () => {
   });
   assert.equal(parse({ ...note, Hint: '≒' })!.before, '繫船の類義語：');
   assert.equal(parse({ ...note, Hint: '' }), null);
+});
+
+test('asks for either half of a 四字熟語', () => {
+  const note = {
+    Kanji: '大山鳴動',
+    FirstHalf: '大山',
+    SecondHalf: '鳴動',
+    FullReading: 'たいざんめいどう',
+    Meaning: '騒ぎの大きいこと。<br>故事から。',
+    Variants: '泰山鳴動（たいざんめいどう）<br>大山鳴道（たいざんめいどう）<br>太山鳴動（おおやまめいどう）',
+    KankenLevel: '３',
+    Synonyms: '甲（こう）<br>乙（おつ）',
+    ChoicesHideFront: 'たいざん・ぐこう',
+    ChoicesHideBack: 'めいどう・いざん<br><span style="color:#888">ヒント：音</span>',
+  };
+  const meaning = [
+    '大山鳴動（たいざんめいどう）',
+    '騒ぎの大きいこと。',
+    '故事から。',
+    '異形：泰山鳴動（たいざんめいどう）、大山鳴道（たいざんめいどう）、太山鳴動（おおやまめいどう）',
+    '漢検級：３',
+    '類義語：甲（こう）、乙（おつ）',
+  ].join('\n');
+  assert.deepEqual(parseAll(note), [
+    { before: '', reading: '◯◯', after: '鳴動', choices: 'たいざん・ぐこう', answers: ['大山', '泰山'], meaning },
+    { before: '大山', reading: '◯◯', after: '', choices: 'めいどう・いざん\nヒント：音', answers: ['鳴動', '鳴道'], meaning },
+  ]);
+  const repeated = parseAll({
+    ...note,
+    Kanji: '正正堂堂',
+    FirstHalf: '正正',
+    SecondHalf: '堂堂',
+    FullReading: 'せいせいどうどう',
+    Variants: '正々堂々（せいせいどうどう）',
+  });
+  assert.deepEqual([repeated].flat().map((question) => question!.answers), [['正正'], ['堂堂']]);
 });
 
 test('rejects notes without a reading or an answer', () => {

@@ -37,7 +37,7 @@ export interface GameView {
   number: number;
   /** Milliseconds until the phase ends by itself. */
   remaining: number | null;
-  prompt: { before: string; reading: string; after: string } | null;
+  prompt: { before: string; reading: string; after: string; choices?: string } | null;
   /** Only sent once the question is over. */
   answer: { answers: string[]; meaning: string; models: { kanji: string; strokes: FlatStroke[] }[] } | null;
   players: PlayerView[];

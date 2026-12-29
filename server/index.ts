@@ -24,11 +24,13 @@ function load<T>(name: string, help: string): T {
 const file = load<KanjiFile>('kanji.json', 'See "Stroke data" in README.md.');
 const deckFolder = new URL('../data/decks/', import.meta.url);
 const deckFiles = existsSync(deckFolder) ? readdirSync(deckFolder).filter((name) => name.endsWith('.json')) : [];
-// The biggest deck comes first, which makes it the usual one.
+/** Listed first, and used when /kakitori names no deck. */
+const USUAL_DECK = '故事成語・諺';
+const isUsual = (deck: Deck) => Number(deck.name === USUAL_DECK);
 const decks = deckFiles
   .map((name) => load<Deck>(`decks/${encodeURIComponent(name)}`, ''))
   .filter((deck) => deck.questions.length)
-  .sort((a, b) => b.questions.length - a.questions.length);
+  .sort((a, b) => isUsual(b) - isUsual(a) || a.source.localeCompare(b.source, 'ja', { numeric: true }));
 if (!decks.length) fail('There are no questions in data/decks. See "Import questions" in README.md.');
 const byName = new Map(decks.map((deck) => [deck.name, deck.questions]));
 const deckNames = [...byName.keys()];

@@ -1,14 +1,14 @@
 // Turns Anki decks into questions. Anki must be running with AnkiConnect.
 // This only reads from Anki.
-// Usage: npm run import-anki -- "deck name" "another deck" …
+// Usage: npm run import-anki -- "Anki deck" "name to show=another Anki deck" …
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { KanjiFile } from '../server/grade.ts';
 import type { Deck, Question } from '../server/questions.ts';
 import { parseNote } from './parse-note.ts';
 
-const ankiDecks = process.argv.slice(2);
-if (!ankiDecks.length) {
-  console.error('Usage: npm run import-anki -- "deck name" "another deck" …');
+const requests = process.argv.slice(2);
+if (!requests.length) {
+  console.error('Usage: npm run import-anki -- "Anki deck" "name to show=another Anki deck" …');
   process.exit(1);
 }
 
@@ -32,26 +32,31 @@ const { kanji } = JSON.parse(
 ) as KanjiFile;
 mkdirSync(new URL('decks/', dataFolder), { recursive: true });
 
-for (const ankiDeck of ankiDecks) {
+for (const request of requests) {
+  const [, shownName, ankiDeck] = /^(?:([^=]+)=)?(.+)$/.exec(request) as unknown as [string, string | undefined, string];
   const ids = await anki<number[]>('findNotes', { query: `"deck:${ankiDeck}"` });
   if (!ids.length) throw new Error(`No notes found in "${ankiDeck}"`);
   const notes = await anki<Note[]>('notesInfo', { notes: ids });
 
-  const questions: Question[] = [];
+  const questions: Deck['questions'] = [];
   const unreadable: string[] = [];
   const ungradable: string[] = [];
   for (const note of notes) {
     const field = (name: string) => note.fields[name]?.value ?? '';
-    const question = parseNote(field);
-    if (!question) unreadable.push(field('問題') || field('Sentence') || '(no question field)');
-    else if ([...question.answers[0]!].some((character) => !kanji[character])) {
-      ungradable.push(question.answers[0]!);
-    } else questions.push(question);
+    const parsed = parseNote(field);
+    if (!parsed) {
+      unreadable.push(field('問題') || field('Sentence') || '(no question field)');
+      continue;
+    }
+    const canDraw = (question: Question) => [...question.answers[0]!].every((character) => kanji[character]);
+    const ways = [parsed].flat().filter(canDraw);
+    if (ways.length) questions.push(ways.length === 1 ? ways[0]! : ways);
+    else ungradable.push([parsed].flat().map((question) => question.answers[0]).join(''));
   }
 
   // "特殊::…::1 故事成語・諺" becomes "故事成語・諺".
-  const name = ankiDeck.split('::').at(-1)!.replace(/^[0-9A-Z]+\.?\s+/, '');
-  const deck: Deck = { name, questions };
+  const name = shownName ?? ankiDeck.split('::').at(-1)!.replace(/^[0-9A-Z]+\.?\s+/, '');
+  const deck: Deck = { name, source: ankiDeck, questions };
   const file = `decks/${encodeURIComponent(name.replaceAll('/', '／'))}.json`;
   writeFileSync(new URL(file, dataFolder), JSON.stringify(deck));
 

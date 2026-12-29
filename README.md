@@ -6,7 +6,7 @@ question on a shared canvas (a Discord Activity), and the bot posts the scores.
 
 ## How a game works
 
-1. `/kakitori` posts a 書く button. Options: `deck` (the biggest one), `points`
+1. `/kakitori` posts a 書く button. Options: `deck` (故事成語・諺), `points`
    needed to win (5) and `seconds` to write one kanji (30). Each extra kanji in
    the answer adds 10 seconds.
 2. Players press 書く to join, and anyone presses Start.
@@ -42,16 +42,24 @@ With Anki running and AnkiConnect installed:
 
 You can name several decks at once. Each becomes a file in `data/decks`, and a
 choice in `/kakitori` after the next `npm start`. To remove a deck, delete its
-file.
+file. Discord allows up to 25.
+
+A deck is shown under the last part of its Anki name. To choose another name, put
+it first:
+
+    npm run import-anki -- "四字熟語 1級=特殊::四字 Writing::7. Level 1"
 
 This only reads from Anki, and skips notes whose kanji have no stroke data. It
-understands the notes of three decks:
+understands these notes:
 
 | Deck | Question | Answers | Meaning |
 | --- | --- | --- | --- |
 | 故事成語・諺 | 問題, with the reading in 【】 | Kanji, 別答 | 意味 |
 | 国字 | Sentence, with the reading in 【】 | Kanji, Alt | glos1 |
 | 対類 | 問題, Hint (⇔ or ≒) and the readings in 語群 | Kanji | glos2, glos1 |
+| 四字熟語 | FirstHalf or SecondHalf, with ChoicesHideBack or ChoicesHideFront | The other half, and the same half of Variants read the same way | Meaning, Variants, Source, KankenLevel, Synonyms |
+
+For 四字熟語, the half to write is picked at random each time.
 
 `data/decks` is in `.gitignore` because the meanings quote dictionaries. Players
 only receive a question's answer and meaning once it is over.

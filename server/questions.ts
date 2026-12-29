@@ -1,8 +1,10 @@
 export interface Question {
   before: string;
-  /** The part to write in kanji, given in katakana. */
+  /** The part to write in kanji: its reading, or ◯◯ if there are choices. */
   reading: string;
   after: string;
+  /** Readings to choose from, sometimes with a hint on a second line. */
+  choices?: string;
   /** The deck's answer first, then any alternatives. */
   answers: string[];
   meaning: string;
@@ -11,7 +13,10 @@ export interface Question {
 /** One file in data/decks. */
 export interface Deck {
   name: string;
-  questions: Question[];
+  /** The Anki deck it came from, which decides its place in /kakitori. */
+  source: string;
+  /** A list holds different ways to ask the same thing. One is picked each time. */
+  questions: (Question | Question[])[];
 }
 
 /** Shuffle a copy, so every question comes up once before any repeats. */

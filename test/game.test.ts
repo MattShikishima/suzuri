@@ -163,6 +163,30 @@ test('uses the deck chosen for each new game', () => {
   assert.equal(chosen.view().prompt!.reading, '国字');
 });
 
+test('picks one way to ask at random, and shows its choices', (t) => {
+  const half = (before: string, answer: string, choices: string) =>
+    ({ before, reading: '◯◯', after: '', choices, answers: [answer], meaning: '' });
+  const yoji = new Game({
+    questions: () => [[half('一', '前', 'まえ'), half('二', '後', 'あと')]],
+    settings: () => settings,
+    grade: () => ({ answer: null, readAs: '' }),
+    strokes: () => [],
+    onChange: () => {},
+    onReveal: () => {},
+    onOver: () => {},
+    onEmpty: () => {},
+  });
+  yoji.join('a', 'Aki');
+  let roll = 0;
+  t.mock.method(Math, 'random', () => roll);
+  yoji.start();
+  assert.deepEqual(yoji.view().prompt, { before: '一', reading: '◯◯', after: '', choices: 'まえ' });
+  yoji.end();
+  roll = 0.99;
+  yoji.start();
+  assert.deepEqual(yoji.view().prompt, { before: '二', reading: '◯◯', after: '', choices: 'あと' });
+});
+
 test('ends when nobody is trying', () => {
   game.start();
   for (let i = 0; i < IDLE_LIMIT; i++) {

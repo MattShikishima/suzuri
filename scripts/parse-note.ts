@@ -24,11 +24,53 @@ function tidy(meaning: string): string {
 
 const PAIRS: Record<string, string> = { '⇔': '対義語', '≒': '類義語' };
 
+type Field = (name: string) => string;
+
+/** A 四字熟語 note asks for either half of the word, with ten readings to choose from. */
+function parseYoji(field: Field): Question[] {
+  const [word, reading] = [plain(field('Kanji')), plain(field('FullReading'))];
+  const halves = [plain(field('FirstHalf')), plain(field('SecondHalf'))] as const;
+  const split = (whole: string) => {
+    const kanji = [...whole.replace(/(.)々/gu, '$1$1')];
+    const cut = length(halves[0]);
+    return [kanji.slice(0, cut).join(''), kanji.slice(cut).join('')] as const;
+  };
+  // Variants are listed as 泰山鳴動（たいざんめいどう）. Only accept those read the same way.
+  const variants = [...plain(field('Variants')).matchAll(/^(.+)（(.+)）$/gmu)]
+    .filter((variant) => variant[2] === reading)
+    .map((variant) => variant[1]!);
+  const spellings = [word, ...variants].map(split);
+
+  const details = { 異形: 'Variants', 出典: 'Source', 漢検級: 'KankenLevel', 類義語: 'Synonyms' };
+  const meaning = [
+    `${word}（${reading}）`,
+    plain(field('Meaning')),
+    ...Object.entries(details)
+      .map(([label, name]) => [label, plain(field(name)).replaceAll('\n', '、')])
+      .filter(([, text]) => text)
+      .map(([label, text]) => `${label}：${text}`),
+  ].join('\n');
+
+  return ([0, 1] as const).map((hidden) => {
+    const shown = hidden ? 0 : 1;
+    const fitting = spellings.filter((spelling) => spelling[shown] === halves[shown]);
+    return {
+      before: hidden ? halves[0] : '',
+      reading: '◯'.repeat(length(halves[hidden])),
+      after: hidden ? '' : halves[1],
+      choices: plain(field(hidden ? 'ChoicesHideBack' : 'ChoicesHideFront')),
+      answers: [...new Set(fitting.map((spelling) => spelling[hidden]))],
+      meaning,
+    };
+  });
+}
+
 /**
- * Turn a 漢字逞筆 note into a question, or null if it isn't one. The notes for
- * 故事成語・諺, 国字 and 対類 each have fields of their own.
+ * Turn a note into a question, or into several ways to ask it. Returns null for
+ * other kinds of note. Each deck in the README has fields of its own.
  */
-export function parseNote(field: (name: string) => string): Question | null {
+export function parseNote(field: Field): Question | Question[] | null {
+  if (field('FirstHalf')) return parseYoji(field);
   const prompt = /^(.*?)【([^】]+)】(.*)$/s.exec(plain(field('問題') || field('Sentence')));
   const own = words(field('Kanji'));
   if (!prompt || !own.length) return null;
