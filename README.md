@@ -32,7 +32,8 @@ the 旧字体 deck, where writing that is closer to the 新字体 is wrong.
   - `compact.ts`: shrinks writing before players see each other's.
 - `shared/protocol.ts`: messages between the two.
 - `scripts/`: import questions and stroke data into `data/`.
-- `test/`: run with `npm test`.
+- `test/`: run with `npm test`. `npm run test:e2e` also plays whole games in Chrome,
+  which it looks for in `/usr/bin/google-chrome-stable` or `$CHROME`.
 
 ## Import questions
 

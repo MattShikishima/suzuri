@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { startQuiz } from './quiz.ts';
+
+test('two players play a whole game', async (t) => {
+  const { open, results, problems } = await startQuiz(t);
+  const [aki, ben] = await Promise.all([open('Aki'), open('Ben')]);
+  await aki.see('#players', /Ben/);
+  await ben.see('#players', /Aki/);
+  await aki.click('#main');
+  await Promise.all([aki.see('#main', 'Submit'), ben.see('#main', 'Submit')]);
+  assert.equal(await aki.text('#prompt'), await ben.text('#prompt'));
+  const word = await aki.answer();
+  assert.ok(!(await aki.page.content()).includes(word), 'the page gives the answer away');
+
+  await ben.write('一');
+  await ben.click('#main');
+  await ben.see('#result', 'Not quite. I read that as 一.');
+  await aki.write(word);
+  await aki.click('#main');
+  await aki.see('#result', `Correct! ${word}`);
+  assert.ok(await aki.quiz.locator('#undo').isDisabled(), 'nothing left to write');
+  await ben.see('#players', /Aki\s*correct/);
+  await ben.see('#result', 'Not quite');
+  await ben.see('#clock', /^1[0-5]$/);
+
+  await ben.click('#give-up');
+  for (const player of [aki, ben]) {
+    await player.see('#main', 'Next');
+    await player.see('#word', word);
+    assert.deepEqual(await player.quiz.locator('#writing figcaption').allTextContents(), ['Answer', 'Aki', 'Ben']);
+  }
+  const late = await open('Chika');
+  await late.see('#writing .correct figcaption', 'Aki');
+  await late.page.close();
+
+  await aki.click('#main');
+  await ben.see('#main', '1/2');
+  await ben.click('#main');
+  await aki.see('#main', 'Submit');
+  assert.equal(await aki.text('#result'), '');
+  assert.ok(await aki.quiz.locator('#writing').isHidden());
+
+  await ben.page.close();
+  await aki.see('#players .away', 'Ben');
+  await aki.write(await aki.answer());
+  await aki.click('#main');
+  await aki.see('#main', 'Next');
+  await aki.click('#main');
+  await aki.see('#result', 'Aki won with 2.');
+  assert.deepEqual(results.map((summary) => summary.standings.map((s) => s.score)), [[2, 0, 0]]);
+  assert.deepEqual(problems, []);
+});
+
+test('someone outside Discord is told where to go', async (t) => {
+  const { open } = await startQuiz(t, { discord: true });
+  const player = await open('Aki');
+  const outside = await player.page.context().newPage();
+  await outside.goto('https://123456789012345678.discordsays.com/');
+  await outside.locator('#result', { hasText: 'Open this from Discord with /kakitori.' }).waitFor();
+  assert.ok(await outside.locator('#main').isDisabled());
+});

@@ -1,0 +1,201 @@
+// For testing the built page in Chrome, against a quiz server with a deck of its own.
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { connect, type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { TestContext } from 'node:test';
+import { createServer } from 'node:tls';
+import { fileURLToPath } from 'node:url';
+import { chromium, type FrameLocator, type Page } from 'playwright-core';
+import { build } from 'vite';
+import type { Summary } from '../../server/game.ts';
+import { grade, toLine, type KanjiFile } from '../../server/grade.ts';
+import type { Question } from '../../server/questions.ts';
+import { startWeb } from '../../server/web.ts';
+import { known, variants } from '../helpers.ts';
+
+const CHROME = process.env.CHROME ?? '/usr/bin/google-chrome-stable';
+const APP = '123456789012345678';
+const { kanji } = JSON.parse(readFileSync(new URL('../../data/kanji.json', import.meta.url), 'utf8')) as KanjiFile;
+
+const DECK: Question[] = [
+  { before: '高い', reading: 'やま', after: 'に登る', answers: ['山'], meaning: 'まわりより高い所' },
+  { before: '朝早く', reading: 'がっこう', after: 'へ行く', answers: ['学校'], meaning: '学ぶ所' },
+  { before: '', reading: 'さんりんしゃ', after: 'をこぐ', answers: ['三輪車'], meaning: '車輪が三つある乗り物' },
+];
+
+/** Discord's own page: a chat box, and the Activity in a frame. */
+const discordPage = (player: string) => `<!doctype html><input id="chat">
+<iframe src="https://${APP}.discordsays.com/?frame_id=${player}&instance_id=i&platform=desktop"
+  style="width: 1500px; height: 650px; border: 0"></iframe>
+<script>
+  addEventListener('message', ({ data: [op, message], source, origin }) => {
+    const reply = (body) => source.postMessage([1, body], origin);
+    if (op === 0) {
+      const config = { cdn_host: '', api_endpoint: '', environment: '' };
+      const user = { id: '${player}', username: '${player}', discriminator: '0', avatar: null };
+      reply({ cmd: 'DISPATCH', evt: 'READY', nonce: null, data: { v: 1, config, user } });
+    } else if (message?.cmd === 'AUTHORIZE') {
+      reply({ cmd: 'AUTHORIZE', evt: null, nonce: message.nonce, data: { code: '${player}' } });
+    }
+  });
+</script>`;
+
+/** Stands in for Discord: its page, and the proxy that the Activity is loaded through. */
+async function fakeDiscord(t: TestContext, folder: string, quizPort: number): Promise<number> {
+  const [keyFile, certFile] = [join(folder, 'key.pem'), join(folder, 'cert.pem')];
+  execFileSync(
+    'openssl',
+    ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=test', '-keyout', keyFile, '-out', certFile],
+    { stdio: 'ignore' },
+  );
+  const proxy = createServer({ key: readFileSync(keyFile), cert: readFileSync(certFile) }, (socket) => {
+    socket.on('error', () => {});
+    if ((socket as { servername?: string }).servername === 'discord.com') {
+      socket.once('data', (request) => {
+        const page = discordPage(/^GET \/(\w*)/.exec(String(request))?.[1] ?? '');
+        socket.end(`HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: ${page.length}\r\nconnection: close\r\n\r\n${page}`);
+      });
+      return;
+    }
+    const quiz = connect(quizPort, '127.0.0.1');
+    quiz.on('error', () => socket.destroy()).on('close', () => socket.destroy());
+    socket.on('close', () => quiz.destroy());
+    socket.pipe(quiz).pipe(socket);
+  });
+  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  t.after(() => proxy.close());
+  return (proxy.address() as AddressInfo).port;
+}
+
+/** One player's window. */
+export class Player {
+  readonly page: Page;
+  /** The quiz itself, which Discord shows in a frame. */
+  readonly quiz: Page | FrameLocator;
+  readonly #deck: readonly Question[];
+
+  constructor(page: Page, quiz: Page | FrameLocator, deck: readonly Question[]) {
+    this.page = page;
+    this.quiz = quiz;
+    this.#deck = deck;
+  }
+
+  /** Wait until the element says this. */
+  async see(selector: string, text: string | RegExp): Promise<void> {
+    try {
+      await this.quiz.locator(selector, { hasText: text }).first().waitFor();
+    } catch {
+      const now = await this.quiz.locator(selector).first().textContent();
+      throw new Error(`${selector} should say ${text}, not "${now}"`);
+    }
+  }
+
+  async click(selector: string): Promise<void> {
+    await this.quiz.locator(selector).click();
+  }
+
+  text(selector: string): Promise<string> {
+    return this.quiz.locator(selector).innerText();
+  }
+
+  /** The answer to the question on show. The page itself must not know it yet. */
+  async answer(): Promise<string> {
+    const prompt = await this.quiz.locator('#prompt').textContent();
+    return this.#deck.find((q) => q.before + q.reading + q.after === prompt)!.answers[0]!;
+  }
+
+  /** Write a word with a pen, one kanji in each box, in place of what is there. */
+  async write(word: string): Promise<void> {
+    await this.click('#clear');
+    const devtools = await this.page.context().newCDPSession(this.page);
+    for (const [i, character] of [...word].entries()) {
+      const boxes = this.quiz.locator('#boxes canvas');
+      while ((await boxes.count()) <= i) await this.click('#add');
+      const box = (await boxes.nth(i).boundingBox())!;
+      for (const stroke of kanji[character]!) {
+        const point = (type: 'mousePressed' | 'mouseMoved' | 'mouseReleased', at: number) =>
+          devtools.send('Input.dispatchMouseEvent', {
+            type,
+            x: box.x + (stroke[at]! / 109) * box.width,
+            y: box.y + (stroke[at + 1]! / 109) * box.height,
+            button: 'left',
+            buttons: type === 'mouseReleased' ? 0 : 1,
+            clickCount: 1,
+            pointerType: 'pen',
+            force: 0.5,
+          });
+        await point('mousePressed', 0);
+        for (let at = 2; at < stroke.length; at += 2) await point('mouseMoved', at);
+        await point('mouseReleased', stroke.length - 2);
+      }
+    }
+    await devtools.detach();
+  }
+}
+
+export interface Options {
+  deck?: Question[];
+  points?: number;
+  /** Play inside a stand-in for Discord, instead of ordinary tabs. */
+  discord?: boolean;
+}
+
+/** Build the page, start a quiz and a browser, and clean everything up after the test. */
+export async function startQuiz(t: TestContext, { deck = DECK, points = 2, discord = false }: Options = {}) {
+  const folder = mkdtempSync(join(tmpdir(), 'suzuri-'));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const site = join(folder, 'site');
+  process.env.VITE_DISCORD_CLIENT_ID = APP;
+  await build({
+    configFile: false,
+    root: fileURLToPath(new URL('../../client', import.meta.url)),
+    // Not the project's own .env.
+    envDir: folder,
+    logLevel: 'warn',
+    build: { outDir: site },
+  });
+
+  const results: Summary[] = [];
+  const server = startWeb({
+    site,
+    questions: () => deck,
+    settings: () => ({ deck: '試し', points, seconds: 30 }),
+    grade: (boxes, { answers, mistake }) =>
+      grade(boxes.map((box) => box.map(toLine)), answers, known, { mistake, variants }),
+    strokes: (character) => kanji[character] ?? [],
+    identify: async (code) => ({ id: code, name: code, room: 'i', channelId: 'c' }),
+    allowGuests: !discord,
+    onOver: (_, summary) => results.push(summary),
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const { port } = server.address() as AddressInfo;
+
+  const discordPort = discord ? await fakeDiscord(t, folder, port) : 0;
+  const browser = await chromium.launch({
+    executablePath: CHROME,
+    args: discord
+      ? [
+          `--host-resolver-rules=MAP discord.com:443 127.0.0.1:${discordPort}, MAP *.discordsays.com:443 127.0.0.1:${discordPort}`,
+          '--ignore-certificate-errors',
+        ]
+      : [],
+  });
+  t.after(() => browser.close());
+
+  const problems: string[] = [];
+  /** Open the quiz as someone new. */
+  async function open(name: string, size = { width: 1540, height: 690 }): Promise<Player> {
+    const page = await (await browser.newContext({ viewport: size })).newPage();
+    page.setDefaultTimeout(8000);
+    page.on('pageerror', (error) => problems.push(error.message));
+    await page.goto(discord ? `https://discord.com/${name}` : `http://127.0.0.1:${port}/?name=${encodeURIComponent(name)}`);
+    return new Player(page, discord ? page.frameLocator('iframe') : page, deck);
+  }
+  return { open, results, problems };
+}
