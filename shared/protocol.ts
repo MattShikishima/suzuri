@@ -29,6 +29,8 @@ export interface PlayerView {
   ready: boolean;
   /** Says that their refused answer was right, and waits for someone to agree. */
   appealing: boolean;
+  /** Has already asked for the point of this question. Nobody can ask twice. */
+  appealed: boolean;
   connected: boolean;
 }
 

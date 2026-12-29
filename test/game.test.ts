@@ -399,12 +399,14 @@ test('drops a request when the time is up', () => {
   mock.timers.tick(REVEAL);
   assert.equal(game.view().number, 2);
   assert.equal(player('a').appealing, false);
+  assert.equal(player('a').appealed, false);
   game.agree('b', 1, 'a');
   game.agree('b', 2, 'a');
   assert.equal(score('a'), 0);
   refuseAki(2);
   game.appeal('a', 2);
   assert.equal(player('a').appealing, true, 'one request for each question');
+  assert.equal(player('a').appealed, true);
   game.end();
   assert.equal(player('a').appealing, false);
   game.leave('b');
@@ -432,6 +434,7 @@ test('drops the request of someone who leaves, for good', () => {
   game.leave('a');
   assert.equal(player('a').appealing, false);
   game.join('a', 'Aki');
+  assert.equal(player('a').appealed, true, 'so that the page can tell');
   game.agree('b', 1, 'a');
   game.appeal('a', 1);
   assert.equal(player('a').appealing, false, 'one request for each question');

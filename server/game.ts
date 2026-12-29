@@ -60,8 +60,6 @@ export class Game {
   #idle = 0;
   /** What each player last submitted for the current question, as it came. */
   #writing = new Map<string, FlatStroke[][]>();
-  /** Who has asked for the point of the current question. */
-  #appealed = new Set<string>();
   #deadline = 0;
   #timer: NodeJS.Timeout | undefined;
   #emptyTimer: NodeJS.Timeout | undefined;
@@ -97,6 +95,7 @@ export class Game {
         status: 'writing',
         ready: false,
         appealing: false,
+        appealed: false,
         connected: true,
       });
     }
@@ -191,10 +190,10 @@ export class Game {
   appeal(id: string, number: number): void {
     const player = this.#players.get(id);
     if (!player?.connected || this.#phase !== 'reveal' || number !== this.#number) return;
-    if (player.status === 'correct' || this.#appealed.has(id)) return;
+    if (player.status === 'correct' || player.appealed) return;
     if (!fits(this.#writing.get(id) ?? [], this.#question!.answers)) return;
-    this.#appealed.add(id);
     player.appealing = true;
+    player.appealed = true;
     this.#moveOnIfEveryoneIsDone();
     this.#options.onChange();
   }
@@ -251,11 +250,11 @@ export class Game {
     this.#number++;
     this.#tried = false;
     this.#writing.clear();
-    this.#appealed.clear();
     for (const player of this.#players.values()) {
       player.status = 'writing';
       player.ready = false;
       player.appealing = false;
+      player.appealed = false;
     }
     this.#phase = 'question';
     const extraKanji = [...this.#question.answers[0]!].length - 1;

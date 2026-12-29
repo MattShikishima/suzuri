@@ -26,8 +26,8 @@ let you = '';
 let game: GameView | null = null;
 /** What everyone submitted for the question that just ended. */
 let writing: Writing[] = [];
-/** The last question you asked for the point of. You can only ask once. */
-let appealed = 0;
+/** Everyone's card for that question. They stay put, so no button moves away from under a pen. */
+const cards = new Map<string, HTMLElement>();
 let connected = false;
 /** Whether the message on show is about the connection, not the quiz. */
 let problemShown = true;
@@ -43,6 +43,7 @@ const connection = new Connection(
       connected = true;
     } else if (message.type === 'writing') {
       writing = message.writing;
+      cards.clear();
     } else if (message.type === 'game') {
       show(message.game);
     } else if (message.type === 'graded' && game?.phase === 'question' && message.number === game.number) {
@@ -72,7 +73,6 @@ function show(next: GameView): void {
   const canWrite = next.phase === 'question' && me?.status === 'writing';
   const playing = next.phase === 'question' || next.phase === 'reveal';
   const newQuestion = previous?.number !== next.number;
-  if (me?.appealing) appealed = next.number;
 
   if (newQuestion) boxes.reset();
   boxes.enabled = canWrite;
@@ -132,29 +132,34 @@ function showAnswer({ answer }: GameView): void {
 
 /** Once a question is over, compare everyone's writing with the answer. */
 function showWriting({ answer, players, number }: GameView): void {
+  const section = byId('writing');
   byId('boxes').hidden = !!answer;
-  byId('writing').hidden = !answer;
+  section.hidden = !answer;
   if (!answer) return;
-  const cards = [drawCard('Answer', answer.models.map(({ strokes }) => drawBox(strokes, 109)))];
+  if (!cards.size) section.replaceChildren(drawCard('Answer', answer.models.map(({ strokes }) => drawBox(strokes, 109))));
   for (const player of players) {
+    const mine = player.id === you;
     const submitted = writing.find(({ id }) => id === player.id)?.boxes;
-    // Your own unfinished writing is only shown to you.
-    const strokes = submitted ?? (player.id === you ? boxes.read() : []);
-    if (!strokes.length && !player.connected) continue;
-    const card = drawCard(player.name, strokes.map((box) => drawBox(box, 1)));
-    card.classList.toggle('correct', player.status === 'correct');
-    if (player.id !== you) {
-      if (player.appealing) card.append(drawButton('認める', 'Agree', { type: 'agree', number, player: player.id }));
-    } else if (player.appealing) {
-      const text = document.createElement('span');
-      text.textContent = 'Waiting for someone to agree…';
-      card.append(text);
-    } else if (player.status !== 'correct' && appealed !== number && submitted && fits(submitted, answer.answers)) {
-      card.append(drawButton('合ってるはず', 'I was right', { type: 'appeal', number }));
+    let card = cards.get(player.id);
+    if (!card) {
+      // Your own unfinished writing is only shown to you.
+      const strokes = submitted ?? (mine ? boxes.read() : []);
+      if (!strokes.length && !player.connected) continue;
+      card = drawCard(player.name, strokes.map((box) => drawBox(box, 1)));
+      if (mine) {
+        const note = document.createElement('span');
+        note.textContent = 'Waiting for someone to agree…';
+        card.append(drawButton('合ってるはず', 'I was right', { type: 'appeal', number }), note);
+      } else card.append(drawButton('認める', 'Agree', { type: 'agree', number, player: player.id }));
+      section.append(card);
+      cards.set(player.id, card);
     }
-    cards.push(card);
+    const canAsk =
+      player.status !== 'correct' && !player.appealed && !!submitted && fits(submitted, answer.answers);
+    card.classList.toggle('correct', player.status === 'correct');
+    card.querySelector('button')!.hidden = mine ? !canAsk : !player.appealing;
+    if (mine) card.querySelector('span')!.hidden = !player.appealing;
   }
-  byId('writing').replaceChildren(...cards);
 }
 
 function drawCard(title: string, drawings: SVGSVGElement[]): HTMLElement {
