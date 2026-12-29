@@ -92,9 +92,9 @@ export class Game {
   leave(id: string): void {
     const player = this.#players.get(id);
     if (!player) return;
-    // Keep scores during a game, in case the player's connection comes back.
-    if (this.#playing) player.connected = false;
-    else this.#players.delete(id);
+    // Keep scores until the next game, in case the player's connection comes back.
+    if (this.#phase === 'lobby') this.#players.delete(id);
+    else player.connected = false;
 
     if (this.#present.length) this.#moveOnIfEveryoneIsDone();
     else {
@@ -115,7 +115,10 @@ export class Game {
     this.#settings = settings;
     this.#number = this.#idle = 0;
     this.#asked = [];
-    for (const player of this.#players.values()) player.score = 0;
+    for (const player of this.#players.values()) {
+      if (player.connected) player.score = 0;
+      else this.#players.delete(player.id);
+    }
     this.#ask();
   }
 
@@ -123,6 +126,7 @@ export class Game {
   end(): void {
     if (!this.#playing) return;
     this.#setTimer(null);
+    if (this.#phase === 'question' && this.#tried) this.#record();
     this.#phase = 'over';
     const standings = [...this.#players.values()]
       .map(({ id, name, score }) => ({ id, name, score }))
@@ -223,11 +227,16 @@ export class Game {
   #reveal(): void {
     this.#phase = 'reveal';
     this.#idle = this.#tried ? 0 : this.#idle + 1;
-    const solvedBy = [...this.#players.values()].filter((p) => p.status === 'correct').map((p) => p.id);
-    this.#asked.push({ question: this.#question!, solvedBy });
+    this.#record();
     this.#setTimer(REVEAL);
     this.#options.onReveal(this.writing!);
     this.#options.onChange();
+  }
+
+  /** Add the current question to the results. */
+  #record(): void {
+    const solvedBy = [...this.#players.values()].filter((p) => p.status === 'correct').map((p) => p.id);
+    this.#asked.push({ question: this.#question!, solvedBy });
   }
 
   #advance(): void {

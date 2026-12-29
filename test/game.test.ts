@@ -219,3 +219,28 @@ test('closes after everyone has gone', () => {
   assert.equal(emptied, 1);
   assert.equal(summaries.length, 1);
 });
+
+test('counts the open question when a quiz is ended early, if anyone tried it', () => {
+  game.start();
+  game.end();
+  assert.equal(summaries.length, 0, 'nothing to report');
+  game.start();
+  game.submit('a', 1, RIGHT);
+  game.end();
+  assert.deepEqual(summaries[0]!.standings.map((s) => [s.id, s.score]), [['a', 1], ['b', 0]]);
+  assert.deepEqual(summaries[0]!.questions.map((q) => q.solvedBy), [['a']]);
+});
+
+test('keeps the final scores of someone who leaves, until the next game', () => {
+  game.start();
+  for (const number of [1, 2]) {
+    game.submit('b', number, RIGHT);
+    game.giveUp('a', number);
+    mock.timers.tick(REVEAL);
+  }
+  assert.equal(summaries[0]!.questions.length, 2, 'the last question is listed once');
+  game.leave('b');
+  assert.equal(score('b'), 2);
+  game.start();
+  assert.deepEqual(game.view().players.map((player) => player.id), ['a']);
+});
