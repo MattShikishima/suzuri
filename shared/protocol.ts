@@ -27,6 +27,8 @@ export interface PlayerView {
   status: 'writing' | 'correct' | 'gave up';
   /** Wants to move on from the answer. */
   ready: boolean;
+  /** Says that their refused answer was right, and waits for someone to agree. */
+  appealing: boolean;
   connected: boolean;
 }
 
@@ -49,6 +51,11 @@ export interface Writing {
   boxes: FlatStroke[][];
 }
 
+/** Whether writing has as many boxes as one of the answers has kanji. */
+export function fits(boxes: FlatStroke[][], answers: string[]): boolean {
+  return answers.some((answer) => [...answer].length === boxes.length);
+}
+
 export type ToServer =
   | { type: 'join'; code: string; instanceId: string }
   | { type: 'guest'; name: string }
@@ -57,7 +64,10 @@ export type ToServer =
   | { type: 'end' }
   | { type: 'submit'; number: number; boxes: FlatStroke[][] }
   | { type: 'give up'; number: number }
-  | { type: 'ready'; number: number };
+  | { type: 'ready'; number: number }
+  | { type: 'appeal'; number: number }
+  /** Let `player` have the point they asked for. */
+  | { type: 'agree'; number: number; player: string };
 
 export type ToClient =
   | { type: 'welcome'; session: string; you: string }

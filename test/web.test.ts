@@ -25,6 +25,7 @@ async function start(t: TestContext, options: Partial<WebOptions> = {}): Promise
       return { id: '1', name: 'Aki', room: 'r', channelId: 'c' };
     },
     allowGuests: false,
+    onGranted: () => {},
     onOver: () => {},
     ...options,
   });
@@ -186,6 +187,54 @@ test('lets a player go on after the network fails', async (t) => {
   broken = false;
   player.send({ type: 'submit', number: 1, boxes: [[[0.1, 0.2, 0.3, 0.4]]] });
   await player.wait('graded');
+});
+
+test('passes on a request for the point, and the agreement', async (t) => {
+  const granted: unknown[] = [];
+  const port = await start(t, {
+    allowGuests: true,
+    onGranted: (id, { answers }, boxes) => granted.push({ id, answers, boxes }),
+  });
+  const [aki, ben] = [await connect(t, port), await connect(t, port)];
+  aki.send({ type: 'guest', name: 'Aki' });
+  const { you } = await aki.wait('welcome');
+  ben.send({ type: 'guest', name: 'Ben' });
+  await ben.wait('welcome');
+  aki.send({ type: 'start' });
+  await ben.wait('game', (message) => message.game.phase === 'question');
+  const boxes = [[[0.12345, 0.2, 0.3, 0.4]], [[0.1, 0.2, 0.3, 0.4]]];
+  aki.send({ type: 'submit', number: 1, boxes });
+  for (const player of [aki, ben]) player.send({ type: 'give up', number: 1 });
+  await aki.wait('game', (message) => message.game.phase === 'reveal');
+
+  aki.send({ type: 'appeal', number: '1' });
+  aki.send({ type: 'appeal', number: 1 });
+  await ben.wait('game', (message) => message.game.players.some(({ id, appealing }) => id === you && appealing));
+  ben.send({ type: 'agree', number: 1 });
+  ben.send({ type: 'agree', number: 1, player: { id: you } });
+  ben.send({ type: 'agree', number: 1, player: you });
+  for (const player of [aki, ben]) {
+    await player.wait('game', (message) => message.game.players.some(({ id, score }) => id === you && score === 1));
+  }
+  assert.deepEqual(granted, [{ id: you, answers: ['匕首'], boxes }]);
+});
+
+test('refuses malformed requests for the point', () => {
+  const read = (message: unknown) => readMessage(JSON.stringify(message));
+  assert.deepEqual(read({ type: 'appeal', number: 1, more: 1 }), { type: 'appeal', number: 1 });
+  assert.deepEqual(read({ type: 'agree', number: 1, player: 'a', more: 1 }), { type: 'agree', number: 1, player: 'a' });
+  for (const message of [
+    { type: 'appeal' },
+    { type: 'appeal', number: '1' },
+    { type: 'agree', number: 1 },
+    { type: 'agree', player: 'a' },
+    { type: 'agree', number: null, player: 'a' },
+    { type: 'agree', number: 1, player: 1 },
+    { type: 'agree', number: 1, player: ['a'] },
+    { type: 'agree', number: 1, player: 'a'.repeat(501) },
+  ]) {
+    assert.equal(read(message), null, JSON.stringify(message));
+  }
 });
 
 test('refuses malformed drawings', () => {

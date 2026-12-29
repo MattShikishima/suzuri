@@ -1,9 +1,10 @@
 // The quiz server. With --local it runs without Discord, for testing.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import type { FlatStroke } from '../shared/protocol.ts';
 import { Bot, DEFAULTS, formatResults, identify } from './discord.ts';
 import { grade, prepare, prepareVariants, toLine, type KanjiFile, type VariantsFile } from './grade.ts';
-import type { Deck } from './questions.ts';
+import type { Deck, Question } from './questions.ts';
 import { loadReader } from './reader.ts';
 import { startWeb } from './web.ts';
 
@@ -55,6 +56,17 @@ if (!local) {
   if (missing.length) fail(`Missing from .env: ${missing.map(([, name]) => name).join(', ')}. See .env.example.`);
 }
 
+/** Keep writing that was wrongly refused, for scripts/benchmark.ts. */
+function saveRefused({ answers, mistake }: Question, boxes: FlatStroke[][]): void {
+  try {
+    const folder = new URL('../data/samples/', import.meta.url);
+    mkdirSync(folder, { recursive: true });
+    appendFileSync(new URL('refused.jsonl', folder), `${JSON.stringify({ answers, mistake, boxes })}\n`);
+  } catch (error) {
+    console.error('Could not save the refused writing:', error);
+  }
+}
+
 const bot = local ? null : new Bot(deckNames);
 const server = startWeb({
   site: fileURLToPath(new URL('../dist', import.meta.url)),
@@ -66,6 +78,10 @@ const server = startWeb({
   settings: (channelId) => bot?.settings(channelId) ?? { ...DEFAULTS, deck: localDeck },
   identify: (code, instanceId) => identify(env, code, instanceId),
   allowGuests: local,
+  onGranted: (id, question, boxes) => {
+    // Never anyone else's, as no privacy page tells them about it yet.
+    if (local || id === process.env.SAVE_SAMPLES_OF) saveRefused(question, boxes);
+  },
   onOver: (channelId, summary) => {
     if (bot && channelId) {
       bot.postResults(channelId, summary).catch((error) => console.error('Could not post the scores:', error));

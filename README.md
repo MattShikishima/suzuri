@@ -15,6 +15,8 @@ question on a shared canvas (a Discord Activity), and the bot posts the scores.
 4. The answer stays up for 20 seconds, or until everyone presses Next, next to
    what each player last submitted.
    Space and Enter press Submit or Next, whichever is showing.
+   If your answer was refused but you were right, press 合ってるはず. You get the
+   point once another player presses 認める, or at once if you play alone.
 5. The first to reach the points wins, and the bot posts the scores. A game also
    ends when someone presses End quiz, after 3 questions nobody tried, or when
    everyone has been gone for 30 seconds.
@@ -147,6 +149,11 @@ doesn't know 々 and a few hundred rare kanji. For those, only the shape decides
 [Tegaki project](https://github.com/tegaki/tegaki) and from you. Run it before and
 after changing the grading. To add your own writing, run `npm run samples` and copy
 the kanji it shows. They are saved in `data/samples`, which git ignores.
+
+Answers that got the point through 合ってるはず are test cases too, and the benchmark
+counts how many of them are accepted now. `npm run dev` saves them there as well.
+`npm start` only saves your own, and only if you set `SAVE_SAMPLES_OF` in `.env` to
+your Discord user ID. Other players' writing is never saved.
 
 ## Stroke data
 

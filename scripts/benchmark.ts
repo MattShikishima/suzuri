@@ -15,6 +15,13 @@ interface Sample {
   strokes: number[][];
 }
 
+/** A word that the quiz refused, until the player got the point after all. */
+interface Refused {
+  answers: string[];
+  mistake?: string;
+  boxes: number[][][];
+}
+
 const dataFolder = new URL('../data/', import.meta.url);
 const load = <T>(name: string) => JSON.parse(readFileSync(new URL(name, dataFolder), 'utf8')) as T;
 const known = prepare(load<KanjiFile>('kanji.json'));
@@ -64,14 +71,16 @@ async function tegaki(): Promise<Record<string, Sample[]>> {
   return samples;
 }
 
+const REFUSED = 'refused.jsonl';
+const readLines = (file: URL) => readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+
 /** Your own writing, saved by scripts/collect-samples.ts. */
 function own(): Sample[] {
   const folder = new URL('samples/', dataFolder);
   if (!existsSync(folder)) return [];
   return readdirSync(folder)
-    .filter((name) => name.endsWith('.jsonl'))
-    .flatMap((name) => readFileSync(new URL(name, folder), 'utf8').split('\n').filter(Boolean))
-    .map((line) => JSON.parse(line) as Sample);
+    .filter((name) => name.endsWith('.jsonl') && name !== REFUSED)
+    .flatMap((name) => readLines(new URL(name, folder)) as Sample[]);
 }
 
 /** The rule from before the network: the shape alone, compared with every kanji. */
@@ -136,6 +145,18 @@ for (const [name, all] of Object.entries({ you: own(), ...writers, neat: neat! }
     const byShape = samples.filter(({ kanji, strokes }) => !shapeAccepts(strokes.map(toLine), kanji));
     console.log(`  refused before the network: ${percent(byShape.length, samples.length)} ${byShape.map((s) => s.kanji).join('')}`);
   }
+}
+
+const refusedFile = new URL(`samples/${REFUSED}`, dataFolder);
+if (existsSync(refusedFile)) {
+  const words = readLines(refusedFile) as Refused[];
+  const still: string[] = [];
+  for (const { answers, mistake, boxes } of words) {
+    const lines = boxes.map((box) => box.map(toLine));
+    if (!grade(lines, await read(lines), answers, known, { mistake, variants }).answer) still.push(answers[0]!);
+  }
+  console.log(`\nonce refused by the quiz: ${words.length - still.length} of ${words.length} accepted now`);
+  if (still.length) console.log(`  still refused: ${still.join('、')}`);
 }
 
 const mixedUp = new Map<string, number>();

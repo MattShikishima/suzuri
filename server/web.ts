@@ -16,7 +16,7 @@ export interface Identity {
   channelId: string | null;
 }
 
-export interface WebOptions extends Pick<GameOptions, 'questions' | 'grade' | 'strokes'> {
+export interface WebOptions extends Pick<GameOptions, 'questions' | 'grade' | 'strokes' | 'onGranted'> {
   /** The folder with the built page. */
   site: string;
   settings: (channelId: string | null) => ReturnType<GameOptions['settings']>;
@@ -140,6 +140,8 @@ export function startWeb(options: WebOptions): Server {
         else if (message.type === 'end') room.game.end();
         else if (message.type === 'give up') room.game.giveUp(id, message.number);
         else if (message.type === 'ready') room.game.ready(id, message.number);
+        else if (message.type === 'appeal') room.game.appeal(id, message.number);
+        else if (message.type === 'agree') room.game.agree(id, message.number, message.player);
         else if (message.type === 'submit') {
           // Grading takes a moment, so one player can't hog the server.
           if (Date.now() < (room.freeAt.get(id) ?? 0)) return;

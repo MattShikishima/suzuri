@@ -191,6 +191,7 @@ export async function startQuiz(t: TestContext, { deck = DECK, points = 2, disco
     strokes: (character) => kanji[character] ?? [],
     identify: async (code) => ({ id: code, name: code, room: 'i', channelId: 'c' }),
     allowGuests: !discord,
+    onGranted: () => {},
     onOver: (_, summary) => results.push(summary),
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

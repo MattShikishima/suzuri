@@ -92,11 +92,22 @@ button:disabled { opacity: 0.5; cursor: default; }
   gap: 1.25rem 1.5rem;
   margin-top: 1.25rem;
 }
-#writing figure { margin: 0; min-width: 0; }
-#writing figcaption { margin-bottom: 0.4rem; line-height: 1.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The first row always has room for a button, so nothing moves when one appears. */
+#writing figure {
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  grid-template: 2.5rem auto / minmax(0, max-content) 1fr;
+  align-content: start;
+  gap: 0.4rem 0.75rem;
+}
+#writing figure > :is(figcaption, button, span) { grid-row: 1; align-self: center; justify-self: start; }
+#writing figure > span { color: #949ba4; }
+#writing button { white-space: nowrap; }
+#writing figcaption { max-width: 100%; line-height: 1.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #writing .correct figcaption { color: #57c98a; }
 #writing .correct figcaption::after { content: ' ✓'; }
-#writing figure > div { display: flex; gap: 0.5rem; color: #949ba4; }
+#writing figure > div { grid-area: 2 / 1 / 3 / 3; min-width: 0; display: flex; gap: 0.5rem; color: #949ba4; }
 #writing svg { flex: 1; min-width: 0; max-width: 13rem; aspect-ratio: 1; border-radius: 8px; background: #fbfaf5; }
 #writing polyline { fill: none; stroke: #1b1b1f; stroke-linecap: round; stroke-linejoin: round; }
 #word { margin: 0 0 0.5rem; font-size: 1.2rem; }

@@ -1,8 +1,10 @@
 import {
   describeRules,
+  fits,
   type FlatStroke,
   type GameView,
   type PlayerView,
+  type ToServer,
   type Writing,
 } from '../../shared/protocol.ts';
 import { Boxes } from './boxes.ts';
@@ -24,6 +26,8 @@ let you = '';
 let game: GameView | null = null;
 /** What everyone submitted for the question that just ended. */
 let writing: Writing[] = [];
+/** The last question you asked for the point of. You can only ask once. */
+let appealed = 0;
 let connected = false;
 /** Whether the message on show is about the connection, not the quiz. */
 let problemShown = true;
@@ -68,6 +72,7 @@ function show(next: GameView): void {
   const canWrite = next.phase === 'question' && me?.status === 'writing';
   const playing = next.phase === 'question' || next.phase === 'reveal';
   const newQuestion = previous?.number !== next.number;
+  if (me?.appealing) appealed = next.number;
 
   if (newQuestion) boxes.reset();
   boxes.enabled = canWrite;
@@ -126,7 +131,7 @@ function showAnswer({ answer }: GameView): void {
 }
 
 /** Once a question is over, compare everyone's writing with the answer. */
-function showWriting({ answer, players }: GameView): void {
+function showWriting({ answer, players, number }: GameView): void {
   byId('boxes').hidden = !!answer;
   byId('writing').hidden = !answer;
   if (!answer) return;
@@ -138,6 +143,15 @@ function showWriting({ answer, players }: GameView): void {
     if (!strokes.length && !player.connected) continue;
     const card = drawCard(player.name, strokes.map((box) => drawBox(box, 1)));
     card.classList.toggle('correct', player.status === 'correct');
+    if (player.id !== you) {
+      if (player.appealing) card.append(drawButton('認める', 'Agree', { type: 'agree', number, player: player.id }));
+    } else if (player.appealing) {
+      const text = document.createElement('span');
+      text.textContent = 'Waiting for someone to agree…';
+      card.append(text);
+    } else if (player.status !== 'correct' && appealed !== number && submitted && fits(submitted, answer.answers)) {
+      card.append(drawButton('合ってるはず', 'I was right', { type: 'appeal', number }));
+    }
     cards.push(card);
   }
   byId('writing').replaceChildren(...cards);
@@ -152,6 +166,16 @@ function drawCard(title: string, drawings: SVGSVGElement[]): HTMLElement {
   else row.textContent = 'No answer';
   card.append(caption, row);
   return card;
+}
+
+function drawButton(label: string, title: string, message: ToServer): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.lang = 'ja';
+  button.textContent = label;
+  button.title = title;
+  button.addEventListener('click', () => connection.send(message));
+  return button;
 }
 
 function showPlayers({ phase, players }: GameView): void {

@@ -1,5 +1,6 @@
 import {
   EXTRA_SECONDS,
+  fits,
   type FlatStroke,
   type GameView,
   type Phase,
@@ -37,6 +38,8 @@ export interface GameOptions {
   onChange: () => void;
   /** A question ended. Called just before onChange. */
   onReveal: (writing: Writing[]) => void;
+  /** A refused answer got the point after all. `boxes` is the writing as it came. */
+  onGranted: (id: string, question: Question, boxes: FlatStroke[][]) => void;
   onOver: (summary: Summary) => void;
   /** Everyone has been gone for EMPTY_LIMIT. */
   onEmpty: () => void;
@@ -55,8 +58,10 @@ export class Game {
   /** Whether anyone tried the current question, and how many went untried. */
   #tried = false;
   #idle = 0;
-  /** What each player last submitted for the current question. */
+  /** What each player last submitted for the current question, as it came. */
   #writing = new Map<string, FlatStroke[][]>();
+  /** Who has asked for the point of the current question. */
+  #appealed = new Set<string>();
   #deadline = 0;
   #timer: NodeJS.Timeout | undefined;
   #emptyTimer: NodeJS.Timeout | undefined;
@@ -77,7 +82,7 @@ export class Game {
   /** Everyone's writing, or null while it would give the answer away. */
   get writing(): Writing[] | null {
     if (this.#phase !== 'reveal') return null;
-    return [...this.#writing].map(([id, boxes]) => ({ id, boxes }));
+    return [...this.#writing].map(([id, boxes]) => ({ id, boxes: compact(boxes) }));
   }
 
   join(id: string, name: string): void {
@@ -85,7 +90,15 @@ export class Game {
     const player = this.#players.get(id);
     if (player) Object.assign(player, { name, connected: true });
     else {
-      this.#players.set(id, { id, name, score: 0, status: 'writing', ready: false, connected: true });
+      this.#players.set(id, {
+        id,
+        name,
+        score: 0,
+        status: 'writing',
+        ready: false,
+        appealing: false,
+        connected: true,
+      });
     }
     this.#options.onChange();
   }
@@ -95,7 +108,7 @@ export class Game {
     if (!player) return;
     // Keep scores until the next game, in case the player's connection comes back.
     if (this.#phase === 'lobby') this.#players.delete(id);
-    else player.connected = false;
+    else Object.assign(player, { connected: false, appealing: false });
 
     if (this.#present.length) this.#moveOnIfEveryoneIsDone();
     else {
@@ -129,6 +142,7 @@ export class Game {
     this.#setTimer(null);
     if (this.#phase === 'question' && this.#tried) this.#record();
     this.#phase = 'over';
+    for (const player of this.#players.values()) player.appealing = false;
     const standings = [...this.#players.values()]
       .map(({ id, name, score }) => ({ id, name, score }))
       .sort((a, b) => b.score - a.score);
@@ -143,7 +157,7 @@ export class Game {
     const player = this.#writer(id, number);
     if (!player) return null;
     this.#tried = true;
-    this.#writing.set(id, compact(boxes));
+    this.#writing.set(id, boxes);
     const grade = this.#options.grade(boxes, readings, this.#question!);
     if (grade.answer) {
       const first = ![...this.#players.values()].some((other) => other.status === 'correct');
@@ -169,6 +183,28 @@ export class Game {
     const player = this.#players.get(id);
     if (!player || this.#phase !== 'reveal' || number !== this.#number) return;
     player.ready = true;
+    this.#moveOnIfEveryoneIsDone();
+    this.#options.onChange();
+  }
+
+  /** Ask for the point after a refused answer. Somebody else has to agree. */
+  appeal(id: string, number: number): void {
+    const player = this.#players.get(id);
+    if (!player?.connected || this.#phase !== 'reveal' || number !== this.#number) return;
+    if (player.status === 'correct' || this.#appealed.has(id)) return;
+    if (!fits(this.#writing.get(id) ?? [], this.#question!.answers)) return;
+    this.#appealed.add(id);
+    player.appealing = true;
+    this.#moveOnIfEveryoneIsDone();
+    this.#options.onChange();
+  }
+
+  /** Let `player` have the point they asked for. */
+  agree(id: string, number: number, player: string): void {
+    const asking = this.#players.get(player);
+    if (!asking?.appealing || number !== this.#number) return;
+    if (id === player || !this.#players.get(id)?.connected) return;
+    this.#grant(asking);
     this.#moveOnIfEveryoneIsDone();
     this.#options.onChange();
   }
@@ -215,9 +251,11 @@ export class Game {
     this.#number++;
     this.#tried = false;
     this.#writing.clear();
+    this.#appealed.clear();
     for (const player of this.#players.values()) {
       player.status = 'writing';
       player.ready = false;
+      player.appealing = false;
     }
     this.#phase = 'question';
     const extraKanji = [...this.#question.answers[0]!].length - 1;
@@ -240,6 +278,14 @@ export class Game {
     this.#asked.push({ question: this.#question!, solvedBy });
   }
 
+  #grant(player: PlayerView): void {
+    player.status = 'correct';
+    player.appealing = false;
+    player.score++;
+    this.#asked.at(-1)!.solvedBy.push(player.id);
+    this.#options.onGranted(player.id, this.#question!, this.#writing.get(player.id)!);
+  }
+
   #advance(): void {
     const best = Math.max(0, ...[...this.#players.values()].map((player) => player.score));
     if (best >= this.#settings.points || this.#idle >= IDLE_LIMIT) this.end();
@@ -249,8 +295,10 @@ export class Game {
   #moveOnIfEveryoneIsDone(): void {
     const present = this.#present;
     if (!present.length) return;
+    // Nobody else is there to agree.
+    if (present.length === 1 && present[0]!.appealing) this.#grant(present[0]!);
     if (this.#phase === 'question' && present.every((p) => p.status !== 'writing')) this.#reveal();
-    else if (this.#phase === 'reveal' && present.every((p) => p.ready)) this.#advance();
+    else if (this.#phase === 'reveal' && present.every((p) => p.ready && !p.appealing)) this.#advance();
   }
 
   get #remaining(): number {

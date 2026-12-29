@@ -29,9 +29,11 @@ test('keeps the buttons and the scores in view', async (t) => {
   }
 
   await page.setViewportSize({ width: 1540, height: 690 });
+  await player.write('一二');
+  await player.click('#main');
+  await player.see('#result', 'Not quite');
   await player.click('#give-up');
   await player.see('#meaning', 'すばやい');
-  assert.ok(await inView('#players'));
-  assert.ok(await inView('#main'));
+  for (const selector of ['#players', '#main', '#writing button']) assert.ok(await inView(selector), selector);
   assert.deepEqual(problems, []);
 });

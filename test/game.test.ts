@@ -1,22 +1,27 @@
 import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
-import type { Writing } from '../shared/protocol.ts';
+import type { FlatStroke, Writing } from '../shared/protocol.ts';
 import { AFTER_FIRST, EMPTY_LIMIT, Game, IDLE_LIMIT, REVEAL, type Summary } from '../server/game.ts';
 
 const RIGHT = [[[1]]];
 const WRONG = [[[0]]];
 const RIGHT_LINE = [[[1, 0, 1, 1]]];
+/** Refused, but with a box for each kanji, and more detail than other players get to see. */
+const REFUSED = [[[0, 0, 0.001, 0.001, 1, 1]], [[0, 1, 1, 0]]];
 const settings = { deck: '諺', points: 2, seconds: 30 };
 let summaries: Summary[];
 let revealed: Writing[][];
+let granted: { id: string; answers: string[]; boxes: FlatStroke[][] }[];
 let emptied: number;
 let game: Game;
 
-mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-
 beforeEach(() => {
+  // Stops the games of earlier tests.
+  mock.timers.reset();
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   summaries = [];
   revealed = [];
+  granted = [];
   emptied = 0;
   game = new Game({
     questions: () => [{ before: '', reading: 'アイクチ', after: 'に鍔', answers: ['匕首', '合口'], meaning: '意味' }],
@@ -25,6 +30,7 @@ beforeEach(() => {
     strokes: () => [[0, 0, 1, 1]],
     onChange: () => {},
     onReveal: (writing) => revealed.push(writing),
+    onGranted: (id, { answers }, boxes) => granted.push({ id, answers, boxes }),
     onOver: (summary) => summaries.push(summary),
     onEmpty: () => emptied++,
   });
@@ -32,7 +38,15 @@ beforeEach(() => {
   game.join('b', 'Ben');
 });
 
-const score = (id: string) => game.view().players.find((player) => player.id === id)!.score;
+const player = (id: string) => game.view().players.find((player) => player.id === id)!;
+const score = (id: string) => player(id).score;
+
+/** End a question that Aki was refused on and Ben gave up. */
+function refuseAki(number: number): void {
+  game.submit('a', number, REFUSED, []);
+  game.giveUp('a', number);
+  game.giveUp('b', number);
+}
 
 test('gives everyone the same question and hides the answer until it is over', () => {
   assert.equal(game.view().prompt, null);
@@ -59,6 +73,7 @@ test('gives 10 more seconds for each kanji after the first', () => {
       strokes: () => [],
       onChange: () => {},
       onReveal: () => {},
+      onGranted: () => {},
       onOver: () => {},
       onEmpty: () => {},
     });
@@ -150,6 +165,7 @@ test('uses the deck chosen for each new game', () => {
     strokes: () => [],
     onChange: () => {},
     onReveal: () => {},
+    onGranted: () => {},
     onOver: () => {},
     onEmpty: () => {},
   });
@@ -173,6 +189,7 @@ test('picks one way to ask at random, and shows its choices', (t) => {
     strokes: () => [],
     onChange: () => {},
     onReveal: () => {},
+    onGranted: () => {},
     onOver: () => {},
     onEmpty: () => {},
   });
@@ -244,4 +261,203 @@ test('keeps the final scores of someone who leaves, until the next game', () => 
   assert.equal(score('b'), 2);
   game.start();
   assert.deepEqual(game.view().players.map((player) => player.id), ['a']);
+});
+
+test('gives a refused player the point once somebody else agrees', () => {
+  game.start();
+  refuseAki(1);
+  assert.equal(player('a').appealing, false);
+  game.appeal('a', 1);
+  assert.equal(player('a').appealing, true);
+  assert.equal(score('a'), 0);
+  game.agree('b', 1, 'a');
+  assert.equal(player('a').status, 'correct');
+  assert.equal(player('a').appealing, false);
+  assert.equal(score('a'), 1);
+  game.agree('b', 1, 'a');
+  assert.equal(score('a'), 1, 'one point only');
+  assert.equal(game.view().phase, 'reveal');
+  game.end();
+  assert.deepEqual(summaries[0]!.questions.map((q) => q.solvedBy), [['a']]);
+});
+
+test('gives a refused player the point at once if nobody else is there', () => {
+  game.start();
+  refuseAki(1);
+  game.leave('b');
+  game.appeal('a', 1);
+  assert.equal(player('a').status, 'correct');
+  assert.equal(player('a').appealing, false);
+  assert.equal(score('a'), 1);
+});
+
+test('hands over the last answer that was granted, just as it came', () => {
+  game.start();
+  game.submit('a', 1, [[[0, 0, 0, 1]], [[0, 0, 0, 1]]], []);
+  refuseAki(1);
+  assert.notDeepEqual(game.writing![0]!.boxes, REFUSED, 'others get less detail');
+  game.appeal('a', 1);
+  assert.deepEqual(granted, []);
+  game.agree('b', 1, 'a');
+  assert.deepEqual(granted, [{ id: 'a', answers: ['匕首', '合口'], boxes: REFUSED }]);
+});
+
+test('only lets a player ask while the answer to that question is shown', () => {
+  game.start();
+  game.submit('a', 1, REFUSED, []);
+  game.appeal('a', 1);
+  assert.equal(player('a').appealing, false, 'too early');
+  refuseAki(1);
+  mock.timers.tick(REVEAL);
+  refuseAki(2);
+  game.appeal('a', 1);
+  assert.equal(player('a').appealing, false, 'an old question');
+  game.appeal('a', 2);
+  assert.equal(player('a').appealing, true);
+});
+
+test('only lets a player ask who is there and was refused', () => {
+  game.start();
+  game.submit('a', 1, [...RIGHT_LINE, ...RIGHT_LINE], []);
+  game.giveUp('b', 1);
+  game.appeal('a', 1);
+  assert.equal(player('a').appealing, false, 'has the point already');
+  game.appeal('b', 1);
+  assert.equal(player('b').appealing, false, 'wrote nothing');
+  game.appeal('nobody', 1);
+  mock.timers.tick(REVEAL);
+  refuseAki(2);
+  game.leave('a');
+  game.appeal('a', 2);
+  assert.equal(player('a').appealing, false, 'left');
+});
+
+test('only lets a player ask whose last answer has as many boxes as an answer has kanji', () => {
+  const lengths = new Game({
+    questions: () => [{ before: '', reading: 'ふんどし', after: '', answers: ['褌', '犢鼻褌'], meaning: '' }],
+    settings: () => ({ ...settings, points: 5 }),
+    grade: () => ({ answer: null, readAs: '' }),
+    strokes: () => [],
+    onChange: () => {},
+    onReveal: () => {},
+    onGranted: () => {},
+    onOver: () => {},
+    onEmpty: () => {},
+  });
+  lengths.join('a', 'Aki');
+  lengths.start();
+  let number = 0;
+  for (const [first, last, status] of [[3, 1, 'correct'], [1, 3, 'correct'], [1, 2, 'gave up'], [3, 4, 'gave up']] as const) {
+    number++;
+    for (const count of [first, last]) lengths.submit('a', number, Array(count).fill([[0, 0, 1, 1]]), []);
+    lengths.giveUp('a', number);
+    lengths.appeal('a', number);
+    assert.equal(lengths.view().players[0]!.status, status, `${last} boxes`);
+    lengths.ready('a', number);
+  }
+});
+
+test('only counts the agreement of somebody else who is there', () => {
+  game.join('c', 'Chika');
+  game.start();
+  refuseAki(1);
+  game.giveUp('c', 1);
+  game.agree('b', 1, 'a');
+  assert.equal(score('a'), 0, 'nobody asked');
+  mock.timers.tick(REVEAL);
+  refuseAki(2);
+  game.giveUp('c', 2);
+  game.appeal('a', 2);
+  game.leave('c');
+  game.agree('a', 2, 'a');
+  game.agree('c', 2, 'a');
+  game.agree('nobody', 2, 'a');
+  game.agree('b', 2, 'nobody');
+  game.agree('b', 1, 'a');
+  assert.equal(score('a'), 0);
+  assert.equal(player('a').appealing, true);
+  game.agree('b', 2, 'a');
+  assert.equal(score('a'), 1);
+});
+
+test('does not move on while a request is open', () => {
+  game.start();
+  refuseAki(1);
+  game.appeal('a', 1);
+  game.ready('a', 1);
+  game.ready('b', 1);
+  assert.equal(game.view().phase, 'reveal');
+  game.agree('b', 1, 'a');
+  assert.equal(game.view().number, 2, 'everyone was ready');
+  assert.equal(score('a'), 1);
+});
+
+test('drops a request when the time is up', () => {
+  game.start();
+  refuseAki(1);
+  game.appeal('a', 1);
+  mock.timers.tick(REVEAL);
+  assert.equal(game.view().number, 2);
+  assert.equal(player('a').appealing, false);
+  game.agree('b', 1, 'a');
+  game.agree('b', 2, 'a');
+  assert.equal(score('a'), 0);
+  refuseAki(2);
+  game.appeal('a', 2);
+  assert.equal(player('a').appealing, true, 'one request for each question');
+  game.end();
+  assert.equal(player('a').appealing, false);
+  game.leave('b');
+  assert.equal(score('a'), 0, 'the scores are final');
+});
+
+test('grants an open request when everyone else leaves', () => {
+  game.join('c', 'Chika');
+  game.start();
+  refuseAki(1);
+  game.giveUp('c', 1);
+  game.appeal('a', 1);
+  game.ready('a', 1);
+  game.leave('b');
+  assert.equal(score('a'), 0, 'Chika can still agree');
+  game.leave('c');
+  assert.equal(score('a'), 1);
+  assert.equal(game.view().number, 2, 'everyone left was ready');
+});
+
+test('drops the request of someone who leaves, for good', () => {
+  game.start();
+  refuseAki(1);
+  game.appeal('a', 1);
+  game.leave('a');
+  assert.equal(player('a').appealing, false);
+  game.join('a', 'Aki');
+  game.agree('b', 1, 'a');
+  game.appeal('a', 1);
+  assert.equal(player('a').appealing, false, 'one request for each question');
+  assert.equal(score('a'), 0);
+});
+
+test('does not wait for the request of someone who leaves', () => {
+  game.start();
+  refuseAki(1);
+  game.appeal('a', 1);
+  game.ready('b', 1);
+  game.leave('a');
+  assert.equal(game.view().number, 2);
+  assert.equal(score('a'), 0);
+});
+
+test('can be won with a granted point', () => {
+  game.start();
+  for (const number of [1, 2]) {
+    refuseAki(number);
+    game.appeal('a', number);
+    game.agree('b', number, 'a');
+    assert.equal(game.view().phase, 'reveal');
+    mock.timers.tick(REVEAL);
+  }
+  assert.equal(game.view().phase, 'over');
+  assert.deepEqual(summaries[0]!.standings.map((s) => [s.id, s.score]), [['a', 2], ['b', 0]]);
+  assert.deepEqual(summaries[0]!.questions.map((q) => q.solvedBy), [['a'], ['a']]);
 });
