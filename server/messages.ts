@@ -35,6 +35,7 @@ export function readMessage(text: string): ToServer | null {
       return { type: m.type };
     case 'submit':
       return isNumber(m.number) && isBoxes(m.boxes) ? { type: 'submit', number: m.number, boxes: m.boxes } : null;
+    case 'hint':
     case 'give up':
     case 'ready':
     case 'appeal':

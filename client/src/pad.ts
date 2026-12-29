@@ -1,3 +1,5 @@
+import type { FlatStroke } from '../../shared/protocol.ts';
+
 /** One sample of a stroke. x and y run from 0 to 1 across the canvas. */
 export interface Point {
   x: number;
@@ -8,6 +10,9 @@ export interface Point {
 }
 
 export type Stroke = Point[];
+
+/** The size of a kanji in KanjiVG. */
+const MODEL_SIZE = 109;
 
 /** A square writing area that records strokes in order. */
 export class Pad {
@@ -21,6 +26,7 @@ export class Pad {
   readonly #ctx: CanvasRenderingContext2D;
   #active: { pointerId: number; stroke: Stroke } | null = null;
   #frame = 0;
+  #guide: FlatStroke[] = [];
 
   constructor(canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d');
@@ -34,6 +40,12 @@ export class Pad {
     canvas.addEventListener('pointercancel', (e) => this.#end(e));
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     new ResizeObserver(() => this.#resize()).observe(canvas);
+  }
+
+  /** Strokes to show under the writing, in the units of KanjiVG. They are not part of it. */
+  set guide(strokes: FlatStroke[]) {
+    this.#guide = strokes;
+    this.#draw();
   }
 
   undo(): void {
@@ -116,8 +128,18 @@ export class Pad {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    ctx.strokeStyle = '#1b1b1f';
     ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#a9abb5';
+    ctx.lineWidth = size / 31;
+    const scale = size / MODEL_SIZE;
+    for (const stroke of this.#guide) {
+      ctx.beginPath();
+      for (let i = 0; i < stroke.length; i += 2) ctx.lineTo(stroke[i]! * scale, stroke[i + 1]! * scale);
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = '#1b1b1f';
     for (const points of this.strokes) {
       const first = points[0]!;
       let [x, y] = [first.x * size, first.y * size];

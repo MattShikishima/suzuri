@@ -10,6 +10,8 @@ export interface Settings {
 }
 
 export const EXTRA_SECONDS = 10;
+/** How often a player can press Hint for one question. */
+export const MOST_HINTS = 2;
 
 export function describeRules({ deck, points, seconds }: Settings): string {
   return `${deck}, first to ${points}, ${seconds} seconds a question plus ${EXTRA_SECONDS} for each extra kanji`;
@@ -25,6 +27,8 @@ export interface PlayerView {
   name: string;
   score: number;
   status: 'writing' | 'correct' | 'gave up';
+  /** How many hints they have had for this question. */
+  hints: number;
   /** Wants to move on from the answer. */
   ready: boolean;
   /** Says that their refused answer was right, and waits for someone to agree. */
@@ -53,6 +57,12 @@ export interface Writing {
   boxes: FlatStroke[][];
 }
 
+/** The strokes that one player may see during question `number`, kanji by kanji, in the units of KanjiVG. */
+export interface Hint {
+  number: number;
+  boxes: FlatStroke[][];
+}
+
 /** Whether writing has as many boxes as one of the answers has kanji. */
 export function fits(boxes: FlatStroke[][], answers: string[]): boolean {
   return answers.some((answer) => [...answer].length === boxes.length);
@@ -65,6 +75,7 @@ export type ToServer =
   | { type: 'start' }
   | { type: 'end' }
   | { type: 'submit'; number: number; boxes: FlatStroke[][] }
+  | { type: 'hint'; number: number }
   | { type: 'give up'; number: number }
   | { type: 'ready'; number: number }
   | { type: 'appeal'; number: number }
@@ -75,6 +86,7 @@ export type ToClient =
   | { type: 'welcome'; session: string; you: string }
   | { type: 'rejected'; message: string }
   | { type: 'graded'; number: number; answer: string | null; readAs: string }
+  | ({ type: 'hint' } & Hint)
   /** Everyone's writing. Sent once when a question ends, just before the game itself. */
   | { type: 'writing'; writing: Writing[] }
   | { type: 'game'; game: GameView };

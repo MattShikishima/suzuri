@@ -40,24 +40,32 @@ test('rejects someone who is not in the Activity', async (t) => {
 test('formats results, with shared places and a length limit', () => {
   const question: Question = { before: '', reading: 'アイクチ', after: 'に鍔', answers: ['匕首', '合口'], meaning: '' };
   const standings = [
-    { id: '1', name: 'A', score: 2 },
-    { id: '2', name: 'B', score: 2 },
+    { id: '1', name: 'A', score: 3 },
+    { id: '2', name: 'B', score: 3 },
     { id: '3', name: 'C', score: 0 },
   ];
-  const settings = { deck: '国字', points: 2, seconds: 60 };
+  const settings = { deck: '国字', points: 3, seconds: 60 };
+  const questions = [
+    { question, solvedBy: ['1', '2'], hinted: ['2', '3'] },
+    { question, solvedBy: ['2', '1'], hinted: ['2'] },
+    { question, solvedBy: ['1', '2'], hinted: [] },
+    { question, solvedBy: [], hinted: ['1'] },
+  ];
   assert.equal(
-    formatResults({ settings, standings, questions: [{ question, solvedBy: ['1', '2'] }, { question, solvedBy: [] }] }),
+    formatResults({ settings, standings, questions }),
     [
-      '**書き取り: final scores** (国字, first to 2)',
-      '1. <@1>: 2',
-      '1. <@2>: 2',
+      '**書き取り: final scores** (国字, first to 3)',
+      '1. <@1>: 3',
+      '1. <@2>: 3 (2 with a hint)',
       '3. <@3>: 0',
       '',
+      '【アイクチ】に鍔 → **匕首** <@1> <@2>💡',
+      '【アイクチ】に鍔 → **匕首** <@2>💡 <@1>',
       '【アイクチ】に鍔 → **匕首** <@1> <@2>',
       '【アイクチ】に鍔 → **匕首** –',
     ].join('\n'),
   );
-  const long = Array(40).fill({ question: { ...question, after: '長'.repeat(200) }, solvedBy: ['1'] });
+  const long = Array(40).fill({ question: { ...question, after: '長'.repeat(200) }, solvedBy: ['1'], hinted: ['1'] });
   assert.ok(formatResults({ settings, standings, questions: long }).length <= 2000);
 });
 

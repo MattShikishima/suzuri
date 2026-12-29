@@ -9,6 +9,7 @@ import { createServer } from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { chromium, type FrameLocator, type Page, type WebSocketRoute } from 'playwright-core';
 import { build } from 'vite';
+import type { ToClient } from '../../shared/protocol.ts';
 import type { Summary } from '../../server/game.ts';
 import { grade, toLine, type KanjiFile } from '../../server/grade.ts';
 import type { Question } from '../../server/questions.ts';
@@ -74,6 +75,8 @@ export class Player {
   readonly page: Page;
   /** The quiz itself, which Discord shows in a frame. */
   readonly quiz: Page | FrameLocator;
+  /** Every message from the server. */
+  readonly received: ToClient[] = [];
   readonly #deck: readonly Question[];
   #socket: WebSocketRoute | null = null;
   #offline = false;
@@ -90,6 +93,10 @@ export class Player {
       if (this.#offline) return void socket.close();
       const server = socket.connectToServer();
       socket.onClose(() => server.close());
+      server.onMessage((message) => {
+        this.received.push(JSON.parse(String(message)));
+        socket.send(message);
+      });
       this.#socket = socket;
     });
   }

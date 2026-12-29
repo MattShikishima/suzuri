@@ -123,6 +123,8 @@ export function startWeb(options: WebOptions): Server {
       if (writing) send(socket, { type: 'writing', writing });
       room.sockets.set(socket, identity.id);
       room.game.join(identity.id, identity.name);
+      const hint = room.game.hintOf(identity.id);
+      if (hint) send(socket, { type: 'hint', ...hint });
     }
 
     /** Turn someone away. They need a new connection to try again. */
@@ -142,7 +144,12 @@ export function startWeb(options: WebOptions): Server {
         else if (message.type === 'ready') room.game.ready(id, message.number);
         else if (message.type === 'appeal') room.game.appeal(id, message.number);
         else if (message.type === 'agree') room.game.agree(id, message.number, message.player);
-        else if (message.type === 'submit') {
+        else if (message.type === 'hint') {
+          const hint = room.game.hint(id, message.number);
+          if (!hint) return;
+          // Only to this player, who may have the canvas open on another device too.
+          for (const [other, owner] of room.sockets) if (owner === id) send(other, { type: 'hint', ...hint });
+        } else if (message.type === 'submit') {
           // Grading takes a moment, so one player can't hog the server.
           if (Date.now() < (room.freeAt.get(id) ?? 0)) return;
           room.freeAt.set(id, Infinity);

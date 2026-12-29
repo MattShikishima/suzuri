@@ -20,7 +20,7 @@ test('keeps the buttons and the scores in view', async (t) => {
   const scrollsSideways = () => page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
   for (const [width, height] of [[1540, 690], [1000, 600]] as const) {
     await page.setViewportSize({ width, height });
-    assert.ok(await inView('#main'), `Submit at ${width}x${height}`);
+    for (const button of ['#main', '#give-up']) assert.ok(await inView(button), `${button} at ${width}x${height}`);
     assert.ok(!(await scrollsSideways()), `${width}x${height}`);
   }
   for (const [width, height] of [[390, 800], [360, 640]] as const) {

@@ -219,6 +219,40 @@ test('passes on a request for the point, and the agreement', async (t) => {
   assert.deepEqual(granted, [{ id: you, answers: ['匕首'], boxes }]);
 });
 
+test('sends a hint to every device of the player who asked, and to nobody else', async (t) => {
+  const strokes = [[0, 0, 109, 109], [1, 1, 2, 2], [3, 3, 4, 4]];
+  const port = await start(t, {
+    identify: async (code) => ({ id: code, name: code, room: 'r', channelId: 'c' }),
+    strokes: () => strokes,
+  });
+  const [aki, tablet, ben] = [await connect(t, port), await connect(t, port), await connect(t, port)];
+  aki.send({ type: 'join', code: 'aki', instanceId: 'i' });
+  const { session } = await aki.wait('welcome');
+  tablet.send({ type: 'resume', session });
+  ben.send({ type: 'join', code: 'ben', instanceId: 'i' });
+  await ben.wait('welcome');
+  aki.send({ type: 'start' });
+  await tablet.wait('game', (message) => message.game.phase === 'question');
+  for (const number of [undefined, '1', 0, 2]) aki.send({ type: 'hint', number });
+  aki.send({ type: 'hint', number: 1 });
+  const first = { type: 'hint', number: 1, boxes: [strokes.slice(0, 1), strokes.slice(0, 1)] };
+  for (const device of [aki, tablet]) assert.deepEqual(await device.wait('hint'), first);
+
+  aki.socket.terminate();
+  tablet.socket.terminate();
+  const again = await connect(t, port);
+  again.send({ type: 'resume', session });
+  assert.deepEqual(await again.wait('hint'), first);
+  assert.equal(again.received.at(-1)!.type, 'hint', 'after the game, which empties the boxes');
+  again.send({ type: 'hint', number: 1 });
+  const two = { ...first, boxes: [strokes.slice(0, 2), strokes.slice(0, 2)] };
+  assert.deepEqual(await again.wait('hint', ({ boxes }) => boxes[0]!.length === 2), two);
+
+  await ben.wait('game', (message) => message.game.players.some(({ hints }) => hints === 2));
+  const received = JSON.stringify(ben.received);
+  for (const secret of ['"boxes"', '109', '匕首']) assert.ok(!received.includes(secret), secret);
+});
+
 test('refuses malformed requests for the point', () => {
   const read = (message: unknown) => readMessage(JSON.stringify(message));
   assert.deepEqual(read({ type: 'appeal', number: 1, more: 1 }), { type: 'appeal', number: 1 });

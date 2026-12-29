@@ -56,6 +56,12 @@ export class Boxes {
     this.#pads.push(pad);
   }
 
+  /** Show these strokes faintly, one kanji in each box, to write over. */
+  guide(kanji: FlatStroke[][]): void {
+    while (this.#pads.length < kanji.length && !this.full) this.add();
+    for (const [i, pad] of this.#pads.entries()) pad.guide = kanji[i] ?? [];
+  }
+
   undo(): void {
     this.#written.pop()?.undo();
   }

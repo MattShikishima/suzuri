@@ -85,11 +85,12 @@ export async function identify(
 export function formatResults({ settings, standings, questions }: Summary): string {
   const scores = standings.map(({ id, score }) => {
     const rank = standings.filter((other) => other.score > score).length + 1;
-    return `${rank}. <@${id}>: ${score}`;
+    const withHint = questions.filter((q) => q.solvedBy.includes(id) && q.hinted.includes(id)).length;
+    return `${rank}. <@${id}>: ${score}${withHint ? ` (${withHint} with a hint)` : ''}`;
   });
   const shown = questions.slice(-MOST_LISTED);
-  const list = shown.map(({ question: q, solvedBy }) => {
-    const who = solvedBy.length ? solvedBy.map((id) => `<@${id}>`).join(' ') : '–';
+  const list = shown.map(({ question: q, solvedBy, hinted }) => {
+    const who = solvedBy.length ? solvedBy.map((id) => `<@${id}>${hinted.includes(id) ? '💡' : ''}`).join(' ') : '–';
     return `${q.before}【${q.reading}】${q.after} → **${q.answers[0]}** ${who}`;
   });
   const hidden = questions.length - shown.length;

@@ -3,6 +3,7 @@ import {
   fits,
   type FlatStroke,
   type GameView,
+  MOST_HINTS,
   type PlayerView,
   type ToServer,
   type Writing,
@@ -18,6 +19,7 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
 
 const main = byId<HTMLButtonElement>('main');
 const add = byId<HTMLButtonElement>('add');
+const hint = byId<HTMLButtonElement>('hint');
 const result = byId('result');
 const clock = byId('clock');
 const boxes = new Boxes(byId('boxes'));
@@ -46,6 +48,10 @@ const connection = new Connection(
       cards.clear();
     } else if (message.type === 'game') {
       show(message.game);
+    } else if (message.type === 'hint') {
+      if (game?.phase !== 'question' || message.number !== game.number) return;
+      boxes.guide(message.boxes);
+      add.disabled = boxes.full;
     } else if (message.type === 'graded' && game?.phase === 'question' && message.number === game.number) {
       if (message.answer) say(`Correct! ${message.answer}`, true);
       else say(`Not quite. I read that as ${message.readAs}.`);
@@ -75,12 +81,15 @@ function show(next: GameView): void {
   const newQuestion = previous?.number !== next.number;
 
   if (newQuestion) boxes.reset();
+  // The boxes come back when the quiz is over, with only what the player wrote.
+  if (next.phase !== 'question') boxes.guide([]);
   boxes.enabled = canWrite;
   for (const button of document.querySelectorAll<HTMLButtonElement>('.pen')) {
     button.disabled = !canWrite;
     button.hidden = next.phase === 'reveal';
   }
   add.disabled = !canWrite || boxes.full;
+  hint.disabled = !canWrite || me.hints === MOST_HINTS;
   byId('end').hidden = !playing;
 
   showPrompt(next);
@@ -207,9 +216,9 @@ function showPlayers({ phase, players }: GameView): void {
 
 function describe(phase: GameView['phase'], player: PlayerView): string {
   if (!player.connected) return 'away';
+  if (phase !== 'question' && phase !== 'reveal') return '';
+  if (player.status === 'correct') return player.hints ? 'correct, with a hint' : 'correct';
   if (phase === 'question') return player.status;
-  if (phase !== 'reveal') return '';
-  if (player.status === 'correct') return 'correct';
   // Their card may be out of view.
   if (player.appealing) return 'asks for the point';
   return player.ready ? 'ready' : '';
@@ -275,6 +284,9 @@ add.addEventListener('click', () => {
 });
 byId('undo').addEventListener('click', () => boxes.undo());
 byId('clear').addEventListener('click', () => boxes.clear());
+hint.addEventListener('click', () => {
+  if (game) connection.send({ type: 'hint', number: game.number });
+});
 byId('give-up').addEventListener('click', () => {
   if (game) connection.send({ type: 'give up', number: game.number });
 });

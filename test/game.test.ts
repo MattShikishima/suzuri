@@ -464,3 +464,91 @@ test('can be won with a granted point', () => {
   assert.deepEqual(summaries[0]!.standings.map((s) => [s.id, s.score]), [['a', 2], ['b', 0]]);
   assert.deepEqual(summaries[0]!.questions.map((q) => q.solvedBy), [['a'], ['a']]);
 });
+
+test('shows a third of each kanji, then two thirds, but all only of a single stroke', () => {
+  const digits = new Game({
+    questions: () => [{ before: '', reading: '', after: '', answers: ['123457', '9'], meaning: '' }],
+    settings: () => settings,
+    grade: () => ({ answer: null, readAs: '' }),
+    // As many strokes as the digit says.
+    strokes: (digit) => Array.from({ length: Number(digit) }, (_, i) => [i, i, i, i]),
+    onChange: () => {},
+    onReveal: () => {},
+    onGranted: () => {},
+    onOver: () => {},
+    onEmpty: () => {},
+  });
+  digits.join('a', 'Aki');
+  digits.start();
+  for (const expected of [[1, 1, 1, 2, 2, 3], [1, 1, 2, 3, 4, 5]]) {
+    const { number, boxes } = digits.hint('a', 1)!;
+    assert.equal(number, 1);
+    assert.deepEqual(boxes.map((strokes) => strokes.length), expected);
+    assert.deepEqual(boxes[5], Array.from({ length: expected[5]! }, (_, i) => [i, i, i, i]), 'the first strokes');
+  }
+});
+
+test('gives each player two hints for each question', () => {
+  game.start();
+  assert.equal(game.hintOf('a'), null);
+  assert.ok(game.hint('a', 1));
+  assert.ok(game.hint('a', 1));
+  assert.equal(game.hint('a', 1), null);
+  assert.equal(player('a').hints, 2);
+  assert.equal(player('b').hints, 0);
+  assert.equal(game.hintOf('b'), null);
+  assert.equal(game.view().answer, null);
+  game.leave('a');
+  game.join('a', 'Aki');
+  assert.equal(game.hintOf('a')!.boxes.length, 2, 'still there for someone who comes back');
+  refuseAki(1);
+  mock.timers.tick(REVEAL);
+  assert.equal(player('a').hints, 0);
+  assert.equal(game.hintOf('a'), null);
+  assert.equal(game.hint('a', 1), null, 'an old question');
+  assert.ok(game.hint('a', 2));
+});
+
+test('only gives hints to a player who is still writing', () => {
+  assert.equal(game.hint('a', 0), null, 'no question yet');
+  game.start();
+  assert.equal(game.hint('nobody', 1), null);
+  game.hint('a', 1);
+  game.submit('a', 1, RIGHT, []);
+  assert.equal(game.hint('a', 1), null, 'has the point');
+  assert.equal(game.hintOf('a'), null);
+  assert.equal(player('a').hints, 1);
+  game.join('c', 'Chika');
+  game.giveUp('b', 1);
+  assert.equal(game.hint('b', 1), null, 'gave up');
+  mock.timers.tick(AFTER_FIRST);
+  assert.equal(game.view().phase, 'reveal');
+  assert.equal(game.hint('c', 1), null, 'too late');
+  assert.equal(player('c').hints, 0);
+  assert.equal(score('a'), 1, 'a hint costs nothing');
+});
+
+test('counts a hint as trying the question', () => {
+  game.start();
+  for (let number = 1; number <= IDLE_LIMIT; number++) {
+    game.hint('a', number);
+    mock.timers.tick(40_000);
+    mock.timers.tick(REVEAL);
+  }
+  assert.equal(game.view().phase, 'question');
+});
+
+test('reports who had a hint, also when the point is granted later', () => {
+  game.start();
+  game.hint('a', 1);
+  refuseAki(1);
+  game.appeal('a', 1);
+  game.agree('b', 1, 'a');
+  assert.equal(player('a').hints, 1, 'for the page to show');
+  mock.timers.tick(REVEAL);
+  game.hint('b', 2);
+  game.submit('a', 2, RIGHT, []);
+  game.end();
+  const questions = summaries[0]!.questions.map(({ solvedBy, hinted }) => ({ solvedBy, hinted }));
+  assert.deepEqual(questions, [{ solvedBy: ['a'], hinted: ['a'] }, { solvedBy: ['a'], hinted: ['b'] }]);
+});

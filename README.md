@@ -12,6 +12,8 @@ question on a shared canvas (a Discord Activity), and the bot posts the scores.
 2. Players press 書く to join, and anyone presses Start.
 3. Everyone writes the 【reading】 in kanji. Retries are free. Once somebody is
    right, the others have 15 seconds left. Every right answer is worth 1 point.
+   Press Hint to faintly see the first third of each kanji's strokes, and again
+   for two thirds. You still get the point, but the scores mention the hint.
 4. The answer stays up for 20 seconds, or until everyone presses Next, next to
    what each player last submitted.
    Space and Enter press Submit or Next, whichever is showing.
@@ -85,7 +87,8 @@ Words with kana between their kanji, such as 繰り返す, are left out. Other s
 that are just as right, such as 夕陽 for 夕日, are listed in `scripts/spellings.ts`.
 
 `data/decks` is in `.gitignore` because the meanings quote dictionaries. Players
-only receive a question's answer and meaning once it is over.
+only receive a question's answer and meaning once it is over, apart from the
+strokes of a hint.
 
 ## Try it without Discord
 

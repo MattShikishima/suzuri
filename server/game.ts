@@ -3,6 +3,8 @@ import {
   fits,
   type FlatStroke,
   type GameView,
+  type Hint,
+  MOST_HINTS,
   type Phase,
   type PlayerView,
   type Settings,
@@ -26,7 +28,8 @@ export interface Summary {
   settings: Settings;
   /** Highest score first. */
   standings: { id: string; name: string; score: number }[];
-  questions: { question: Question; solvedBy: string[] }[];
+  /** `hinted` lists everyone who had a hint, whether they solved it or not. */
+  questions: { question: Question; solvedBy: string[]; hinted: string[] }[];
 }
 
 export interface GameOptions {
@@ -43,6 +46,12 @@ export interface GameOptions {
   onOver: (summary: Summary) => void;
   /** Everyone has been gone for EMPTY_LIMIT. */
   onEmpty: () => void;
+}
+
+/** A third of the strokes for each hint, rounded up, but never all of them, unless there is only one. */
+function partOf(strokes: FlatStroke[], hints: number): FlatStroke[] {
+  const third = Math.ceil((strokes.length * hints) / (MOST_HINTS + 1));
+  return strokes.slice(0, Math.max(1, Math.min(third, strokes.length - 1)));
 }
 
 /** One channel's quiz. Everyone in it answers the same question. */
@@ -93,6 +102,7 @@ export class Game {
         name,
         score: 0,
         status: 'writing',
+        hints: 0,
         ready: false,
         appealing: false,
         appealed: false,
@@ -167,6 +177,24 @@ export class Game {
       this.#options.onChange();
     }
     return grade;
+  }
+
+  /** Show this player more of the answer. Returns null if they can't have another hint. */
+  hint(id: string, number: number): Hint | null {
+    const player = this.#writer(id, number);
+    if (!player || player.hints === MOST_HINTS) return null;
+    this.#tried = true;
+    player.hints++;
+    this.#options.onChange();
+    return this.hintOf(id);
+  }
+
+  /** What this player's hints show, or null if they have none or are done writing. */
+  hintOf(id: string): Hint | null {
+    const player = this.#writer(id, this.#number);
+    if (!player?.hints) return null;
+    const boxes = [...this.#question!.answers[0]!].map((kanji) => partOf(this.#options.strokes(kanji), player.hints));
+    return { number: this.#number, boxes };
   }
 
   giveUp(id: string, number: number): void {
@@ -252,6 +280,7 @@ export class Game {
     this.#writing.clear();
     for (const player of this.#players.values()) {
       player.status = 'writing';
+      player.hints = 0;
       player.ready = false;
       player.appealing = false;
       player.appealed = false;
@@ -273,8 +302,10 @@ export class Game {
 
   /** Add the current question to the results. */
   #record(): void {
-    const solvedBy = [...this.#players.values()].filter((p) => p.status === 'correct').map((p) => p.id);
-    this.#asked.push({ question: this.#question!, solvedBy });
+    const players = [...this.#players.values()];
+    const solvedBy = players.filter((p) => p.status === 'correct').map((p) => p.id);
+    const hinted = players.filter((p) => p.hints).map((p) => p.id);
+    this.#asked.push({ question: this.#question!, solvedBy, hinted });
   }
 
   #grant(player: PlayerView): void {
