@@ -38,6 +38,20 @@ test('keeps the buttons and the scores in view', async (t) => {
   assert.deepEqual(problems, []);
 });
 
+test('makes the boxes smaller for a long sentence', async (t) => {
+  const long = { before: 'とても長い文なので、'.repeat(12), reading: 'やま', after: 'に登る', answers: ['山'], meaning: '' };
+  const { open } = await startQuiz(t, { deck: [long] });
+  const player = await open('Aki');
+  await player.click('#main');
+  await player.see('#main', 'Submit');
+  for (const [width, height] of [[1540, 690], [1000, 600]] as const) {
+    await player.page.setViewportSize({ width, height });
+    await player.page.waitForFunction(() => document.querySelector('#main')!.getBoundingClientRect().bottom <= innerHeight, null, {
+      timeout: 2000,
+    });
+  }
+});
+
 test('keeps the row above the drawings on one line, however long the name', async (t) => {
   const { open } = await startQuiz(t, { deck });
   const aki = await open('Aki');

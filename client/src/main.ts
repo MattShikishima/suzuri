@@ -250,6 +250,14 @@ function tick(): void {
 }
 setInterval(tick, 250);
 
+// Tell the style sheet how much height the question takes.
+const measure = new ResizeObserver(() => {
+  const { offsetTop } = document.querySelector<HTMLElement>('.writing')!;
+  document.documentElement.style.setProperty('--above', `${offsetTop}px`);
+});
+measure.observe(document.querySelector('header')!);
+measure.observe(byId('choices'));
+
 function advance(): void {
   if (!game || main.disabled) return;
   if (game.phase === 'question') {

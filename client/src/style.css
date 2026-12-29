@@ -47,9 +47,8 @@ header {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
   gap: 0.75rem;
 }
-.box { position: relative; max-width: max(14rem, 100dvh - 11rem); }
-/* Make room for the choices, so Submit stays in view. */
-#choices:not([hidden]) ~ .writing .box { max-width: max(14rem, 100dvh - 17rem); }
+/* --above is the height that the question takes, so Submit stays in view. */
+.box { position: relative; max-width: max(14rem, 100dvh - var(--above, 5rem) - 6.25rem); }
 canvas {
   display: block;
   width: 100%;
