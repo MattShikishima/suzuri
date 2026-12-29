@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>書き取り</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <p id="prompt"></p>
+        <p id="clock" role="timer"></p>
+      </header>
+      <section class="writing">
+        <div id="boxes"></div>
+        <div class="actions">
+          <button id="main" class="primary" type="button" disabled>Start</button>
+          <button id="undo" class="pen" type="button">Undo</button>
+          <button id="clear" class="pen" type="button">Clear</button>
+          <button id="add" class="pen" type="button">Add box</button>
+          <button id="give-up" class="pen" type="button">Give up</button>
+        </div>
+      </section>
+      <section class="side">
+        <p id="result" role="status">Connecting…</p>
+        <div id="answer" lang="ja" hidden>
+          <p id="word"></p>
+          <div id="models"></div>
+          <p id="meaning"></p>
+        </div>
+        <ol id="players" aria-label="Scores"></ol>
+        <button id="end" type="button" hidden>End quiz</button>
+        <p class="credit">Stroke data: KanjiVG © Ulrich Apel, CC BY-SA 3.0, simplified</p>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

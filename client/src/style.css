@@ -1,0 +1,104 @@
+:root {
+  color-scheme: dark;
+  font-family: 'Noto Sans', 'Noto Sans CJK JP', 'Noto Sans JP', sans-serif;
+  background: #1e1f22;
+  color: #dbdee1;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+main {
+  max-width: 90rem;
+  margin: 0 auto;
+  padding: 1rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 21rem;
+  gap: 1rem 1.5rem;
+}
+header {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+}
+#prompt { margin: 0; font-size: 1.8rem; line-height: 1.5; }
+#prompt mark {
+  background: none;
+  color: #f0b232;
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
+}
+#clock { margin: 0; white-space: nowrap; font-size: 1.4rem; color: #949ba4; font-variant-numeric: tabular-nums; }
+#clock.soon { color: #f0b232; }
+/* Boxes stay big enough for dense kanji and wrap when they run out of room. */
+#boxes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0.75rem;
+}
+.box { position: relative; max-width: max(14rem, 100dvh - 11rem); }
+canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  background: #fbfaf5;
+  cursor: crosshair;
+  /* Stop the browser from scrolling or zooming while someone writes. */
+  touch-action: none;
+}
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
+button {
+  font: inherit;
+  padding: 0.5rem 1rem;
+  border: 0;
+  border-radius: 6px;
+  background: #4e5058;
+  color: #fff;
+  cursor: pointer;
+}
+button:hover { background: #6d6f78; }
+button:focus-visible { outline: 2px solid #949cf7; outline-offset: 2px; }
+button:disabled { opacity: 0.5; cursor: default; }
+.primary { background: #5865f2; }
+.primary:hover { background: #4752c4; }
+.erase {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  padding: 0.1rem 0.6rem;
+  background: #0000001a;
+  color: #4e5058;
+}
+.erase:hover { background: #00000033; }
+#result { margin: 0 0 1rem; font-size: 1.1rem; min-height: 1.5em; }
+#result.correct { color: #57c98a; }
+#models { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+#models svg { width: 6rem; border-radius: 8px; background: #fbfaf5; }
+#models polyline {
+  fill: none;
+  stroke: #1b1b1f;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#word { margin: 0 0 0.5rem; font-size: 1.2rem; }
+#meaning { margin: 0.75rem 0 1.5rem; line-height: 1.7; white-space: pre-line; }
+#players { margin: 0 0 1rem; padding: 0; list-style: none; }
+#players li { display: flex; gap: 0.75rem; padding: 0.4rem 0; border-top: 1px solid #35373c; }
+#players .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#players .you { font-weight: 600; }
+#players .away { opacity: 0.5; }
+#players .status { color: #949ba4; }
+#players .status.correct { color: #57c98a; }
+#players .score { min-width: 1.5rem; text-align: right; font-variant-numeric: tabular-nums; }
+#end { padding: 0.3rem 0.75rem; font-size: 0.9rem; }
+.credit { margin-top: 1.5rem; font-size: 0.8rem; color: #949ba4; }
+@media (max-width: 44rem) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  #prompt { font-size: 1.4rem; }
+}
+/* Leave the writing on show, but make clear it can't be changed. */
+.locked canvas { cursor: default; opacity: 0.85; }
+.locked .erase { visibility: hidden; }

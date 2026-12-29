@@ -1,0 +1,24 @@
+{
+  "name": "discord-writing-quiz",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite build && node server/index.ts --local",
+    "typecheck": "tsc --noEmit",
+    "build-kanji": "node scripts/build-kanji.ts",
+    "test": "node --test test/*.test.ts",
+    "import-anki": "node scripts/import-anki.ts",
+    "start": "vite build && node --env-file=.env server/index.ts"
+  },
+  "dependencies": {
+    "@discord/embedded-app-sdk": "^2.5.0",
+    "discord.js": "^14.29.0",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

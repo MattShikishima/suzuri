@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.env
+# Made from a personal Anki deck, and quotes dictionaries.
+data/questions.json

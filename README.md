@@ -1,0 +1,96 @@
+# 書き取り quiz
+
+A Discord quiz in the style of Kotoba, but for writing kanji by hand. Everyone
+in the channel gets the same 漢検-style 書き取り question on a shared canvas (a
+Discord Activity), and the bot posts the scores.
+
+## How a game works
+
+1. `/kakitori` posts a 書く button. Options: `points` needed to win (5) and
+   `seconds` to write one kanji (30). Each extra kanji in the answer adds 10
+   seconds.
+2. Players press 書く to join, and anyone presses Start.
+3. Everyone writes the 【reading】 in kanji. Retries are free. Once somebody is
+   right, the others have 15 seconds left. Every right answer is worth 1 point.
+4. The answer stays up for 20 seconds, or until everyone presses Next.
+   Space and Enter press Submit or Next, whichever is showing.
+5. The first to reach the points wins, and the bot posts the scores. A game also
+   ends when someone presses End quiz, after 3 questions nobody tried, or when
+   everyone has been gone for 30 seconds.
+
+Grading is lenient: it ignores stroke order, stroke count and direction, and
+accepts 々 for a repeated kanji.
+
+## Files
+
+- `client/`: the canvas page (Vite).
+- `server/`: one program that serves the page, runs the games and is the bot.
+  - `game.ts`: rules, timers and scores. `discord.ts`: bot and login.
+  - `web.ts`: page and connections. `grade.ts`, `recognise.ts`: grading.
+- `shared/protocol.ts`: messages between the two.
+- `scripts/`: import questions and stroke data into `data/`.
+- `test/`: run with `npm test`.
+
+## Import questions
+
+With Anki running and AnkiConnect installed:
+
+    npm install
+    npm run import-anki -- "特殊::漢字 Writing::Level 準1-1::B. 漢字逞筆::1 故事成語・諺"
+
+This only reads from Anki. It needs the fields 問題 (with the reading in 【】),
+Kanji, 別答 and 意味, and skips notes whose kanji have no stroke data.
+
+`data/questions.json` is in `.gitignore` because its meanings quote
+dictionaries. Players only receive a question's answer and meaning once it is
+over.
+
+## Try it without Discord
+
+    npm run dev
+
+Open http://localhost:5174/?name=A and http://localhost:5174/?name=B in two
+windows to play against yourself. The scores appear in the terminal.
+
+## Run it in Discord
+
+1. Create an app at https://discord.com/developers/applications.
+2. **Installation**: select both User Install and Guild Install. For Guild
+   Install, add the `bot` scope and the Send Messages permission.
+3. **OAuth2**: add the redirect `https://127.0.0.1` and save. It is a placeholder.
+4. `cp .env.example .env`, then fill in the Client ID and Client Secret (OAuth2
+   page) and the token (Bot page).
+5. Start the quiz:
+
+       npm start
+
+6. In a second terminal, open a tunnel to it:
+
+       cloudflared tunnel --url http://localhost:5173
+
+7. **Activities > URL Mappings**: map the prefix `/` to the tunnel's hostname,
+   without `https://`.
+8. **Activities > Settings**: turn on Enable Activities, and check your
+   platforms under Supported Platforms.
+9. Open the install link from the **Installation** page to add the app to your
+   server, then run `/kakitori` there.
+
+The tunnel gets a new hostname each time it starts, so repeat step 7 after
+restarting it. After changing code or questions, restart `npm start`; the tunnel
+can keep running. Games in progress are lost on a restart.
+
+Without the bot in the server, scores are posted as a reply to the last
+`/kakitori` or 書く press, which Discord only allows for 15 minutes.
+
+Until Discord verifies the app, the canvas only opens in DMs and servers with
+fewer than 25 members, for you, your developer team and your app testers.
+
+## Stroke data
+
+`data/kanji.json` is a simplified copy of [KanjiVG](http://kanjivg.tagaini.net),
+© Ulrich Apel, under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
+The same licence applies to that file. To rebuild it, unpack
+`kanjivg-*.xml.gz` from the [KanjiVG
+releases](https://github.com/KanjiVG/kanjivg/releases) and run:
+
+    npm run build-kanji -- path/to/kanjivg.xml

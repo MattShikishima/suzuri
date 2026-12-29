@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict';
+import { beforeEach, mock, test } from 'node:test';
+import { AFTER_FIRST, EMPTY_LIMIT, Game, IDLE_LIMIT, REVEAL, type Summary } from '../server/game.ts';
+
+const RIGHT = [[[1]]];
+const WRONG = [[[0]]];
+const settings = { points: 2, seconds: 30 };
+let summaries: Summary[];
+let emptied: number;
+let game: Game;
+
+mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+
+beforeEach(() => {
+  summaries = [];
+  emptied = 0;
+  game = new Game({
+    questions: [{ before: '', reading: 'アイクチ', after: 'に鍔', answers: ['匕首', '合口'], meaning: '意味' }],
+    settings: () => settings,
+    grade: (boxes) => ({ answer: boxes[0]![0]![0] === 1 ? '匕首' : null, readAs: '匕育' }),
+    strokes: () => [[0, 0, 1, 1]],
+    onChange: () => {},
+    onOver: (summary) => summaries.push(summary),
+    onEmpty: () => emptied++,
+  });
+  game.join('a', 'Aki');
+  game.join('b', 'Ben');
+});
+
+const score = (id: string) => game.view().players.find((player) => player.id === id)!.score;
+
+test('gives everyone the same question and hides the answer until it is over', () => {
+  assert.equal(game.view().prompt, null);
+  game.start();
+  assert.equal(game.view().prompt!.reading, 'アイクチ');
+  assert.equal(game.view().answer, null);
+  assert.ok(!JSON.stringify(game.view()).includes('匕首'));
+  mock.timers.tick(39_999);
+  assert.equal(game.view().phase, 'question', 'two kanji get 40 seconds');
+  mock.timers.tick(1);
+  assert.equal(game.view().phase, 'reveal');
+  assert.deepEqual(game.view().answer!.answers, ['匕首', '合口']);
+});
+
+test('gives 10 more seconds for each kanji after the first', () => {
+  for (const [answers, expected] of [
+    [['褌', '犢鼻褌'], 30_000],
+    [['沈丁花', '瑞香'], 50_000],
+  ] as const) {
+    const timed = new Game({
+      questions: [{ before: '', reading: '', after: '', answers: [...answers], meaning: '' }],
+      settings: () => settings,
+      grade: () => ({ answer: null, readAs: '' }),
+      strokes: () => [],
+      onChange: () => {},
+      onOver: () => {},
+      onEmpty: () => {},
+    });
+    timed.join('a', 'Aki');
+    timed.start();
+    assert.equal(timed.view().remaining, expected);
+  }
+});
+
+test('allows retries, and shortens the time after the first right answer', () => {
+  game.start();
+  assert.equal(game.submit('a', 1, WRONG)!.answer, null);
+  assert.equal(game.submit('a', 1, RIGHT)!.answer, '匕首');
+  assert.equal(game.submit('a', 1, RIGHT), null, 'no second point');
+  assert.equal(score('a'), 1);
+  assert.equal(game.view().remaining, AFTER_FIRST);
+  mock.timers.tick(AFTER_FIRST - 1);
+  assert.ok(game.submit('b', 1, RIGHT), 'others can still answer');
+  assert.equal(score('b'), 1);
+  assert.equal(game.view().phase, 'reveal', 'everyone is done');
+});
+
+test('does not lengthen the time for a late first answer', () => {
+  game.start();
+  mock.timers.tick(35_000);
+  game.submit('a', 1, RIGHT);
+  assert.equal(game.view().remaining, 5_000);
+});
+
+test('moves on when everyone is ready, and ignores answers to old questions', () => {
+  game.start();
+  game.giveUp('a', 1);
+  game.giveUp('b', 1);
+  game.ready('a', 1);
+  assert.equal(game.view().phase, 'reveal');
+  game.ready('b', 1);
+  assert.equal(game.view().number, 2);
+  assert.equal(game.submit('a', 1, RIGHT), null);
+  game.giveUp('a', 1);
+  assert.equal(game.view().players[0]!.status, 'writing');
+});
+
+test('ends at the winning score and reports it once', () => {
+  game.start();
+  for (const number of [1, 2]) {
+    game.submit('b', number, RIGHT);
+    game.giveUp('a', number);
+    mock.timers.tick(REVEAL);
+  }
+  assert.equal(game.view().phase, 'over');
+  mock.timers.tick(600_000);
+  game.end();
+  assert.equal(summaries.length, 1);
+  assert.deepEqual(summaries[0]!.standings.map((s) => [s.id, s.score]), [['b', 2], ['a', 0]]);
+  assert.deepEqual(summaries[0]!.questions.map((q) => q.solvedBy), [['b'], ['b']]);
+  game.start();
+  assert.equal(score('b'), 0, 'a new game starts from zero');
+});
+
+test('ends when nobody is trying', () => {
+  game.start();
+  for (let i = 0; i < IDLE_LIMIT; i++) {
+    assert.equal(game.view().phase, 'question');
+    mock.timers.tick(40_000);
+    mock.timers.tick(REVEAL);
+  }
+  assert.equal(game.view().phase, 'over');
+});
+
+test('does not wait for someone who left, and keeps their score', () => {
+  game.start();
+  game.submit('b', 1, RIGHT);
+  game.leave('a');
+  assert.equal(game.view().phase, 'reveal');
+  game.leave('b');
+  game.join('b', 'Ben');
+  assert.equal(score('b'), 1);
+  mock.timers.tick(EMPTY_LIMIT);
+  assert.equal(emptied, 0, 'someone came back');
+});
+
+test('closes after everyone has gone', () => {
+  game.start();
+  game.submit('a', 1, RIGHT);
+  game.giveUp('b', 1);
+  game.leave('a');
+  game.leave('b');
+  mock.timers.tick(EMPTY_LIMIT);
+  assert.equal(emptied, 1);
+  assert.equal(summaries.length, 1);
+});

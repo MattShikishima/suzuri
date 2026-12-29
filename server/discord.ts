@@ -1,0 +1,207 @@
+import {
+  ActionRowBuilder,
+  ApplicationIntegrationType,
+  ButtonBuilder,
+  ButtonStyle,
+  Client,
+  Events,
+  GatewayIntentBits,
+  InteractionContextType,
+  MessageFlags,
+  SlashCommandBuilder,
+  type ButtonInteraction,
+  type ChatInputCommandInteraction,
+  type Interaction,
+} from 'discord.js';
+import { describeRules, EXTRA_SECONDS, type Settings } from '../shared/protocol.ts';
+import type { Summary } from './game.ts';
+import type { Identity } from './web.ts';
+
+const API = 'https://discord.com/api/v10';
+const OPEN_CANVAS = 'open-canvas';
+export const DEFAULTS: Settings = { points: 5, seconds: 30 };
+/** Discord accepts follow-ups for 15 minutes. Stop a little earlier. */
+const FOLLOW_UP_LIMIT = 14.5 * 60_000;
+/** Most questions listed in the results, so they fit in one message. */
+const MOST_LISTED = 15;
+
+export interface Credentials {
+  clientId: string;
+  clientSecret: string;
+  token: string;
+}
+
+async function api<T>(path: string, init: RequestInit): Promise<T> {
+  const response = await fetch(`${API}${path}`, init);
+  if (!response.ok) throw new Error(`Discord ${path.split('?')[0]}: HTTP ${response.status}`);
+  return (await response.json()) as T;
+}
+
+/**
+ * Find out who is playing and where. The login code proves who they are, and
+ * Discord's own record of the Activity proves which channel they are in.
+ */
+export async function identify(
+  credentials: Credentials,
+  code: string,
+  instanceId: string,
+  retryAfter = 1000,
+): Promise<Identity> {
+  const { clientId, clientSecret, token } = credentials;
+  const { access_token } = await api<{ access_token: string }>('/oauth2/token', {
+    method: 'POST',
+    body: new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      grant_type: 'authorization_code',
+      code,
+    }),
+  });
+  const user = await api<{ id: string; username: string; global_name: string | null }>('/users/@me', {
+    headers: { authorization: `Bearer ${access_token}` },
+  });
+
+  // Someone who has only just opened the canvas may not be listed yet.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const { users, location } = await api<{ users: string[]; location: { channel_id: string } }>(
+        `/applications/${clientId}/activity-instances/${encodeURIComponent(instanceId)}`,
+        { headers: { authorization: `Bot ${token}` } },
+      );
+      if (!users.includes(user.id)) throw new Error('This player is not in that Activity');
+      return {
+        id: user.id,
+        name: user.global_name ?? user.username,
+        room: instanceId,
+        channelId: location.channel_id,
+      };
+    } catch (error) {
+      if (attempt === 3) throw error;
+      await new Promise((resolve) => setTimeout(resolve, retryAfter));
+    }
+  }
+}
+
+export function formatResults({ settings, standings, questions }: Summary): string {
+  const scores = standings.map(({ id, score }) => {
+    const rank = standings.filter((other) => other.score > score).length + 1;
+    return `${rank}. <@${id}>: ${score}`;
+  });
+  const shown = questions.slice(-MOST_LISTED);
+  const list = shown.map(({ question: q, solvedBy }) => {
+    const who = solvedBy.length ? solvedBy.map((id) => `<@${id}>`).join(' ') : '–';
+    return `${q.before}【${q.reading}】${q.after} → **${q.answers[0]}** ${who}`;
+  });
+  const hidden = questions.length - shown.length;
+  const heading = `**書き取り: final scores** (first to ${settings.points})`;
+  const lines = [heading, ...scores, '', ...(hidden ? [`(${hidden} earlier questions not shown)`] : []), ...list];
+  while (lines.join('\n').length > 2000) lines.pop();
+  return lines.join('\n');
+}
+
+const command = new SlashCommandBuilder()
+  .setName('kakitori')
+  .setDescription('Start a 書き取り quiz in this channel')
+  .addIntegerOption((option) =>
+    option
+      .setName('points')
+      .setDescription(`Points needed to win (normally ${DEFAULTS.points})`)
+      .setMinValue(1)
+      .setMaxValue(50),
+  )
+  .addIntegerOption((option) =>
+    option
+      .setName('seconds')
+      .setDescription(`Time to write one kanji (normally ${DEFAULTS.seconds}). Each extra kanji adds ${EXTRA_SECONDS}.`)
+      .setMinValue(15)
+      .setMaxValue(300),
+  )
+  .setIntegrationTypes(ApplicationIntegrationType.GuildInstall, ApplicationIntegrationType.UserInstall)
+  .setContexts(
+    InteractionContextType.Guild,
+    InteractionContextType.BotDM,
+    InteractionContextType.PrivateChannel,
+  );
+
+export class Bot {
+  readonly #client = new Client({ intents: [GatewayIntentBits.Guilds] });
+  readonly #settings = new Map<string, Settings>();
+  /** Recent commands and button presses by channel, newest first. */
+  readonly #recent = new Map<string, (ChatInputCommandInteraction | ButtonInteraction)[]>();
+
+  constructor() {
+    this.#client.once(Events.ClientReady, async (ready) => {
+      // create() adds or updates this one command. set() would replace the whole
+      // list, including the "Launch" command Discord makes for Activities.
+      await ready.application.commands.create(command);
+      console.log(`Logged in as ${ready.user.tag}. /kakitori is registered.`);
+    });
+    this.#client.on(Events.InteractionCreate, (interaction) => {
+      this.#handle(interaction).catch((error) => console.error('Interaction failed:', error));
+    });
+  }
+
+  async start(token: string): Promise<void> {
+    await this.#client.login(token);
+  }
+
+  settings(channelId: string | null): Settings {
+    return this.#settings.get(channelId ?? '') ?? DEFAULTS;
+  }
+
+  async postResults(channelId: string, summary: Summary): Promise<void> {
+    // Mentions show names here, without notifying anyone.
+    const message = { content: formatResults(summary), allowedMentions: { parse: [] } };
+    try {
+      const channel = await this.#client.channels.fetch(channelId);
+      if (channel?.isSendable()) return void (await channel.send(message));
+    } catch {
+      // The app is installed without a bot in this server, or it can't post here.
+    }
+    for (const interaction of this.#recentIn(channelId)) {
+      try {
+        return void (await interaction.followUp(message));
+      } catch {
+        // Try the next one.
+      }
+    }
+    console.error(`Could not post the scores in channel ${channelId}. Give the bot "Send Messages" there.`);
+  }
+
+  #recentIn(channelId: string) {
+    const recent = this.#recent.get(channelId) ?? [];
+    return recent.filter((interaction) => Date.now() - interaction.createdTimestamp < FOLLOW_UP_LIMIT);
+  }
+
+  #remember(interaction: ChatInputCommandInteraction | ButtonInteraction): void {
+    const { channelId } = interaction;
+    this.#recent.set(channelId, [interaction, ...this.#recentIn(channelId)].slice(0, 5));
+  }
+
+  async #handle(interaction: Interaction): Promise<void> {
+    if (interaction.isChatInputCommand() && interaction.commandName === command.name) {
+      const settings = {
+        points: interaction.options.getInteger('points') ?? DEFAULTS.points,
+        seconds: interaction.options.getInteger('seconds') ?? DEFAULTS.seconds,
+      };
+      this.#settings.set(interaction.channelId, settings);
+      const button = new ButtonBuilder().setCustomId(OPEN_CANVAS).setLabel('書く').setStyle(ButtonStyle.Primary);
+      await interaction.reply({
+        content: `**書き取り**: ${describeRules(settings)}. Press 書く to join.`,
+        components: [new ActionRowBuilder<ButtonBuilder>().addComponents(button)],
+      });
+      this.#remember(interaction);
+    } else if (interaction.isButton() && interaction.customId === OPEN_CANVAS) {
+      try {
+        await interaction.launchActivity();
+        this.#remember(interaction);
+      } catch (error) {
+        console.error('Could not launch the Activity:', error);
+        await interaction.reply({
+          content: 'The canvas could not be opened. Is "Enable Activities" on in the Developer Portal?',
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+    }
+  }
+}

@@ -1,0 +1,58 @@
+// Messages between the canvas page and the server.
+
+export interface Settings {
+  /** The first player to reach this many points wins. */
+  points: number;
+  /** Time to write one kanji. Longer answers get EXTRA_SECONDS more for each further kanji. */
+  seconds: number;
+}
+
+export const EXTRA_SECONDS = 10;
+
+export function describeRules({ points, seconds }: Settings): string {
+  return `first to ${points}, ${seconds} seconds a question plus ${EXTRA_SECONDS} for each extra kanji`;
+}
+
+/** One stroke as [x, y, x, y, …]. */
+export type FlatStroke = number[];
+
+export type Phase = 'lobby' | 'question' | 'reveal' | 'over';
+
+export interface PlayerView {
+  id: string;
+  name: string;
+  score: number;
+  status: 'writing' | 'correct' | 'gave up';
+  /** Wants to move on from the answer. */
+  ready: boolean;
+  connected: boolean;
+}
+
+export interface GameView {
+  phase: Phase;
+  settings: Settings;
+  /** Counts up from 1 in each game. */
+  number: number;
+  /** Milliseconds until the phase ends by itself. */
+  remaining: number | null;
+  prompt: { before: string; reading: string; after: string } | null;
+  /** Only sent once the question is over. */
+  answer: { answers: string[]; meaning: string; models: { kanji: string; strokes: FlatStroke[] }[] } | null;
+  players: PlayerView[];
+}
+
+export type ToServer =
+  | { type: 'join'; code: string; instanceId: string }
+  | { type: 'guest'; name: string }
+  | { type: 'resume'; session: string }
+  | { type: 'start' }
+  | { type: 'end' }
+  | { type: 'submit'; number: number; boxes: FlatStroke[][] }
+  | { type: 'give up'; number: number }
+  | { type: 'ready'; number: number };
+
+export type ToClient =
+  | { type: 'welcome'; session: string; you: string }
+  | { type: 'rejected'; message: string }
+  | { type: 'graded'; number: number; answer: string | null; readAs: string }
+  | { type: 'game'; game: GameView };

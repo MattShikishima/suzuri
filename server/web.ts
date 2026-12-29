@@ -1,0 +1,178 @@
+import { randomUUID } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import { extname, join } from 'node:path';
+import { WebSocket, WebSocketServer } from 'ws';
+import type { ToClient } from '../shared/protocol.ts';
+import { Game, type GameOptions, type Summary } from './game.ts';
+import { readMessage } from './messages.ts';
+
+export interface Identity {
+  id: string;
+  name: string;
+  /** Players with the same room share a game. */
+  room: string;
+  channelId: string | null;
+}
+
+export interface WebOptions extends Pick<GameOptions, 'questions' | 'grade' | 'strokes'> {
+  /** The folder with the built page. */
+  site: string;
+  settings: (channelId: string | null) => ReturnType<GameOptions['settings']>;
+  /** Check a player's Discord login. Throws if it isn't valid. */
+  identify: (code: string, instanceId: string) => Promise<Identity>;
+  /** Let anyone in without Discord. Only for testing on your own machine. */
+  allowGuests: boolean;
+  onOver: (channelId: string | null, summary: Summary) => void;
+}
+
+interface Room {
+  game: Game;
+  /** Every open connection, and whose it is. */
+  sockets: Map<WebSocket, string>;
+}
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+};
+const LOGIN_LIMIT = 20_000;
+const PING_EVERY = 30_000;
+const SUBMIT_GAP = 500;
+
+export function startWeb(options: WebOptions): Server {
+  // Only files that exist now can be served, so paths can't lead anywhere else.
+  const files = new Map<string, { body: Buffer; type: string }>();
+  for (const entry of readdirSync(options.site, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    const url = path.slice(options.site.length).replaceAll('\\', '/').replace(/^\/*/, '/');
+    const type = TYPES[extname(path)] ?? 'application/octet-stream';
+    files.set(url === '/index.html' ? '/' : url, { body: readFileSync(path), type });
+  }
+
+  const server = createServer((request, response) => {
+    const file = files.get(new URL(request.url ?? '/', 'http://localhost').pathname);
+    if (!file || (request.method !== 'GET' && request.method !== 'HEAD')) {
+      response.writeHead(404).end('Not found');
+      return;
+    }
+    response.writeHead(200, { 'content-type': file.type, 'cache-control': 'no-cache' });
+    response.end(request.method === 'HEAD' ? undefined : file.body);
+  });
+
+  const rooms = new Map<string, Room>();
+  /** Lets a player whose connection dropped come back without logging in again. */
+  const sessions = new Map<string, Identity>();
+  let guests = 0;
+
+  function openRoom({ room: key, channelId }: Identity): Room {
+    const existing = rooms.get(key);
+    if (existing) return existing;
+    const sockets: Room['sockets'] = new Map();
+    const game = new Game({
+      ...options,
+      settings: () => options.settings(channelId),
+      onChange: () => {
+        const message: ToClient = { type: 'game', game: room.game.view() };
+        for (const socket of sockets.keys()) send(socket, message);
+      },
+      onOver: (summary) => options.onOver(channelId, summary),
+      onEmpty: () => {
+        rooms.delete(key);
+        for (const [session, identity] of sessions) if (identity.room === key) sessions.delete(session);
+      },
+    });
+    const room: Room = { game, sockets };
+    rooms.set(key, room);
+    return room;
+  }
+
+  const sockets = new WebSocketServer({ server, path: '/ws', maxPayload: 1 << 20 });
+  sockets.on('connection', (socket) => {
+    let player: { id: string; room: Room } | null = null;
+    let loggingIn = false;
+    let lastSubmit = 0;
+    let alive = true;
+
+    const tooSlow = setTimeout(() => !player && socket.close(), LOGIN_LIMIT);
+    const pings = setInterval(() => {
+      if (!alive) return socket.terminate();
+      alive = false;
+      socket.ping();
+    }, PING_EVERY);
+    socket.on('pong', () => (alive = true));
+
+    function enter(identity: Identity, session: string): void {
+      if (socket.readyState !== WebSocket.OPEN) return;
+      const room = openRoom(identity);
+      player = { id: identity.id, room };
+      sessions.set(session, identity);
+      send(socket, { type: 'welcome', session, you: identity.id });
+      room.sockets.set(socket, identity.id);
+      room.game.join(identity.id, identity.name);
+    }
+
+    socket.on('message', async (data) => {
+      const message = readMessage(String(data));
+      if (!message) return;
+
+      if (player) {
+        const { id, room } = player;
+        if (message.type === 'start') room.game.start();
+        else if (message.type === 'end') room.game.end();
+        else if (message.type === 'give up') room.game.giveUp(id, message.number);
+        else if (message.type === 'ready') room.game.ready(id, message.number);
+        else if (message.type === 'submit') {
+          // Grading takes a moment, so one player can't hog the server.
+          if (Date.now() - lastSubmit < SUBMIT_GAP) return;
+          lastSubmit = Date.now();
+          const grade = room.game.submit(id, message.number, message.boxes);
+          if (grade) send(socket, { type: 'graded', number: message.number, ...grade });
+        }
+        return;
+      }
+
+      if (loggingIn) return;
+      if (message.type === 'resume') {
+        const identity = sessions.get(message.session);
+        if (identity) enter(identity, message.session);
+        else send(socket, { type: 'rejected', message: 'The quiz restarted' });
+      } else if (message.type === 'guest') {
+        if (!options.allowGuests) {
+          return send(socket, { type: 'rejected', message: 'Open this from Discord with /kakitori' });
+        }
+        const id = `guest-${++guests}`;
+        const name = message.name.trim().slice(0, 32) || `Guest ${guests}`;
+        enter({ id, name, room: 'local', channelId: null }, randomUUID());
+      } else if (message.type === 'join') {
+        loggingIn = true;
+        try {
+          enter(await options.identify(message.code, message.instanceId), randomUUID());
+        } catch (error) {
+          console.error('Login failed:', error);
+          send(socket, { type: 'rejected', message: 'Discord login failed. Close the canvas and open it again' });
+        }
+        loggingIn = false;
+      }
+    });
+
+    socket.on('error', (error) => console.error('Connection problem:', error.message));
+    socket.on('close', () => {
+      clearTimeout(tooSlow);
+      clearInterval(pings);
+      if (!player) return;
+      const { id, room } = player;
+      room.sockets.delete(socket);
+      // The same person may still have it open on another device.
+      if (![...room.sockets.values()].includes(id)) room.game.leave(id);
+    });
+  });
+
+  return server;
+}
+
+function send(socket: WebSocket, message: ToClient): void {
+  if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+}
