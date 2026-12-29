@@ -35,6 +35,9 @@ accepts 々 for a repeated kanji.
 
 ## Import questions
 
+No questions are included. They come from Anki decks, or you can write a file in
+`data/decks` yourself, laid out like `Deck` in `server/questions.ts`.
+
 With Anki running and AnkiConnect installed:
 
     npm install
@@ -105,11 +108,15 @@ Without the bot in the server, scores are posted as a reply to the last
 Until Discord verifies the app, the canvas only opens in DMs and servers with
 fewer than 25 members, for you, your developer team and your app testers.
 
+## License
+
+[MIT](LICENSE), except for `data/kanji.json`. That file is a simplified copy of
+[KanjiVG](http://kanjivg.tagaini.net), © Ulrich Apel, and is under
+[CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) like the original.
+
 ## Stroke data
 
-`data/kanji.json` is a simplified copy of [KanjiVG](http://kanjivg.tagaini.net),
-© Ulrich Apel, under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
-The same licence applies to that file. To rebuild it, unpack
+To rebuild `data/kanji.json`, unpack
 `kanjivg-*.xml.gz` from the [KanjiVG
 releases](https://github.com/KanjiVG/kanjivg/releases) and run:
 
