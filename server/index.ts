@@ -54,7 +54,7 @@ const bot = local ? null : new Bot(deckNames);
 const server = startWeb({
   site: fileURLToPath(new URL('../dist', import.meta.url)),
   questions: (deck) => byName.get(deck)!,
-  grade: (boxes, answers) => grade(boxes.map((box) => box.map(toLine)), answers, known),
+  grade: (boxes, { answers, mistake }) => grade(boxes.map((box) => box.map(toLine)), answers, known, mistake),
   strokes: (kanji) => file.kanji[kanji] ?? [],
   settings: (channelId) => bot?.settings(channelId) ?? { ...DEFAULTS, deck: localDeck },
   identify: (code, instanceId) => identify(env, code, instanceId),

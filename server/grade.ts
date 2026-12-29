@@ -33,13 +33,21 @@ export function toLine(flat: FlatStroke): Line {
 
 /**
  * Grade one word, given the strokes in each box. Lenient: stroke order, count
- * and direction are ignored.
+ * and direction are ignored. Writing that is closer to `mistake` is wrong.
  */
-export function grade(boxes: readonly (readonly Line[])[], answers: readonly string[], known: Known): Grade {
+export function grade(
+  boxes: readonly (readonly Line[])[],
+  answers: readonly string[],
+  known: Known,
+  mistake = '',
+): Grade {
+  const mistakes = [...mistake];
   const possible = answers
     .map((answer) => ({ answer, spellings: spellings(answer) }))
     .filter((a) => a.spellings.length === boxes.length);
-  const read = boxes.map((lines, i) => readKanji(lines, possible.flatMap((a) => a.spellings[i]!), known));
+  const read = boxes.map((lines, i) =>
+    readKanji(lines, possible.flatMap((a) => a.spellings[i]!), known, mistakes[i]),
+  );
   const written = possible.find((a) =>
     a.spellings.every((ways, i) => ways.some((kanji) => read[i]!.accepted.has(kanji))),
   );
@@ -58,6 +66,7 @@ function readKanji(
   lines: readonly Line[],
   candidates: readonly string[],
   known: Known,
+  mistake?: string,
 ): { accepted: Set<string>; looksLike: string | null } {
   const drawn = shape(lines);
   if (!drawn.length) return { accepted: new Set(), looksLike: null };
@@ -78,6 +87,8 @@ function readKanji(
   for (const [kanji, model] of known) consider(kanji, model, best);
 
   if (best > UNRECOGNISABLE) return { accepted: new Set(), looksLike: null };
-  const accepted = [...own].filter(([, gap]) => gap <= best * LENIENCY);
+  const wrong = mistake && known.get(mistake);
+  const limit = wrong ? distance(drawn, wrong, Infinity) : Infinity;
+  const accepted = [...own].filter(([, gap]) => gap <= best * LENIENCY && gap <= limit);
   return { accepted: new Set(accepted.map(([kanji]) => kanji)), looksLike };
 }

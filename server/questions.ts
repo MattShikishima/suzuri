@@ -7,6 +7,8 @@ export interface Question {
   choices?: string;
   /** The deck's answer first, then any alternatives. */
   answers: string[];
+  /** Easily mistaken for the answer, but wrong, such as the 新字体 of a 旧字体. */
+  mistake?: string;
   meaning: string;
 }
 

@@ -20,7 +20,8 @@ question on a shared canvas (a Discord Activity), and the bot posts the scores.
    everyone has been gone for 30 seconds.
 
 Grading is lenient: it ignores stroke order, stroke count and direction, and
-accepts 々 for a repeated kanji.
+accepts 々 for a repeated kanji. For 旧字体, writing that is closer to the 新字体
+is wrong.
 
 ## Files
 
@@ -61,6 +62,7 @@ understands these notes:
 | 国字 | Sentence, with the reading in 【】 | Kanji, Alt | glos1 |
 | 対類 | 問題, Hint (⇔ or ≒) and the readings in 語群 | Kanji | glos2, glos1 |
 | 四字熟語 | FirstHalf or SecondHalf, with ChoicesHideBack or ChoicesHideFront | The other half, and the same half of Variants read the same way | Meaning, Variants, Source, KankenLevel, Synonyms |
+| 旧字体 | Shinjitai | Kanji | add. Remarks |
 
 For 四字熟語, the half to write is picked at random each time.
 
@@ -116,8 +118,9 @@ fewer than 25 members, for you, your developer team and your app testers.
 
 ## Stroke data
 
-To rebuild `data/kanji.json`, unpack
-`kanjivg-*.xml.gz` from the [KanjiVG
-releases](https://github.com/KanjiVG/kanjivg/releases) and run:
+`data/kanji.json` was built from KanjiVG's source at commit
+[9b39713](https://github.com/KanjiVG/kanjivg/tree/9b39713b8901dbd8ac7fc69d27935168e3e44553).
+To rebuild it from the newest source:
 
-    npm run build-kanji -- path/to/kanjivg.xml
+    git clone --depth 1 https://github.com/KanjiVG/kanjivg
+    npm run build-kanji -- kanjivg/kanji

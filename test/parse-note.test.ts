@@ -88,6 +88,21 @@ test('asks for either half of a 四字熟語', () => {
   assert.deepEqual([repeated].flat().map((question) => question!.answers), [['正正'], ['堂堂']]);
 });
 
+test('reads a 旧字体 note', () => {
+  const question = { before: '旧字体：', reading: '亜', after: '', answers: ['亞'], mistake: '亜', meaning: '' };
+  assert.deepEqual(parse({ Shinjitai: '亜', Kanji: '<span lang="ko">亞</span>' }), question);
+  assert.deepEqual(parse({ Shinjitai: '関西弁', Kanji: '辯', 'add. Remarks': 'x' }), {
+    ...question,
+    before: '旧字体：関西',
+    reading: '弁',
+    answers: ['辯'],
+    mistake: '弁',
+    meaning: 'x',
+  });
+  assert.equal(parse({ Shinjitai: '弁当', Kanji: '辨' })!.after, '当');
+  assert.equal(parse({ Shinjitai: '煙', Kanji: '煙' }), null, 'both forms are the same');
+});
+
 test('rejects notes without a reading or an answer', () => {
   assert.equal(parse({ 問題: '読みなし', Kanji: '褌' }), null);
   assert.equal(parse({ 問題: '【フンドシ】', Kanji: '' }), null);

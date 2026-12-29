@@ -65,12 +65,30 @@ function parseYoji(field: Field): Question[] {
   });
 }
 
+/** A 旧字体 note gives the 新字体, and asks for the older form. */
+function parseKyujitai(field: Field): Question | null {
+  // 弁 replaced several kanji, so those notes show it in a word, such as 花弁.
+  const [, before, modern, after] = /^(.*?)(弁|.$)(.*)$/su.exec(plain(field('Shinjitai')))!;
+  const old = plain(field('Kanji'));
+  if (length(before! + after!) && modern !== '弁') return null;
+  if (length(old) !== 1 || old === modern) return null;
+  return {
+    before: `旧字体：${before}`,
+    reading: modern!,
+    after: after!,
+    answers: [old],
+    mistake: modern!,
+    meaning: plain(field('add. Remarks')),
+  };
+}
+
 /**
  * Turn a note into a question, or into several ways to ask it. Returns null for
  * other kinds of note. Each deck in the README has fields of its own.
  */
 export function parseNote(field: Field): Question | Question[] | null {
   if (field('FirstHalf')) return parseYoji(field);
+  if (field('Shinjitai')) return parseKyujitai(field);
   const prompt = /^(.*?)【([^】]+)】(.*)$/s.exec(plain(field('問題') || field('Sentence')));
   const own = words(field('Kanji'));
   if (!prompt || !own.length) return null;

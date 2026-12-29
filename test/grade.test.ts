@@ -100,6 +100,17 @@ test('accepts 々 for a repeated kanji', () => {
   assert.equal(grade([model('舞'), 々, model('螺')], ['舞舞螺'], known).answer, '舞舞螺');
 });
 
+test('does not take a 新字体 for the 旧字体', () => {
+  // Untidy examples close enough to pass if the 新字体 were not ruled out. Several
+  // of these 旧字体 look the same as the 新字体 in some fonts, so they are escaped.
+  for (const [modern, old, seed] of [['欄', '\uf91d', 2], ['勤', '\ufa34', 4], ['響', '\ufa69', 1]] as const) {
+    const lines = untidy(modern, seed, 4);
+    assert.equal(grade([lines], [old], known).answer, old, `${modern} is a close call`);
+    assert.equal(grade([lines], [old], known, modern).answer, null, `${modern} written`);
+    assert.equal(grade([untidy(old, seed, 2)], [old], known, modern).answer, old, `${old} written`);
+  }
+});
+
 test('accepts a perfect copy', () => {
   for (const kanji of '褌仗住厭嚼遅一') {
     assert.equal(grade([model(kanji)], [kanji], known).answer, kanji);

@@ -1,11 +1,12 @@
 // Turns KanjiVG into the stroke data used for grading and model answers.
-// Usage: npm run build-kanji -- path/to/kanjivg.xml
-import { readFileSync, writeFileSync } from 'node:fs';
+// Usage: npm run build-kanji -- path/to/kanjivg/kanji
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const CURVE_STEPS = 4;
 const input = process.argv[2];
 if (!input) {
-  console.error('Usage: npm run build-kanji -- path/to/kanjivg.xml');
+  console.error('Usage: npm run build-kanji -- path/to/kanjivg/kanji');
   process.exit(1);
 }
 
@@ -79,14 +80,15 @@ function simplify(flat: number[]): number[] {
 }
 
 const kanji: Record<string, number[][]> = {};
-const entries = readFileSync(input, 'utf8').matchAll(
-  /<kanji id="kvg:kanji_([0-9a-f]+)">([\s\S]*?)<\/kanji>/g,
-);
-for (const [, code, body] of entries) {
-  const character = String.fromCodePoint(parseInt(code!, 16));
-  if (!/\p{Script=Han}/u.test(character)) continue;
-  kanji[character] = [...body!.matchAll(/ d="([^"]+)"/g)].map((match) => simplify(flatten(match[1]!)));
+for (const name of readdirSync(input).sort()) {
+  // Names are code points, such as 0fa45.svg. Skip variants, such as 04e9c-Kaisho.svg.
+  const code = /^([0-9a-f]+)\.svg$/.exec(name)?.[1];
+  const character = code && String.fromCodePoint(parseInt(code, 16));
+  if (!character || !/\p{Script=Han}/u.test(character)) continue;
+  const strokes = readFileSync(join(input, name), 'utf8').matchAll(/<path [^>]*\bd="([^"]+)"/g);
+  kanji[character] = [...strokes].map((match) => simplify(flatten(match[1]!)));
 }
+if (!Object.keys(kanji).length) throw new Error(`No kanji found in ${input}`);
 
 const output = new URL('../data/kanji.json', import.meta.url);
 const source = 'KanjiVG (http://kanjivg.tagaini.net), © Ulrich Apel, CC BY-SA 3.0, simplified';

@@ -31,7 +31,7 @@ export interface GameOptions {
   questions: (deck: string) => Deck['questions'];
   /** Looked up when a game starts, so /kakitori can change them in between. */
   settings: () => Settings;
-  grade: (boxes: FlatStroke[][], answers: readonly string[]) => Grade;
+  grade: (boxes: FlatStroke[][], question: Question) => Grade;
   strokes: (kanji: string) => FlatStroke[];
   onChange: () => void;
   /** A question ended. Called just before onChange. */
@@ -139,7 +139,7 @@ export class Game {
     if (!player) return null;
     this.#tried = true;
     this.#writing.set(id, compact(boxes));
-    const grade = this.#options.grade(boxes, this.#question!.answers);
+    const grade = this.#options.grade(boxes, this.#question!);
     if (grade.answer) {
       const first = ![...this.#players.values()].some((other) => other.status === 'correct');
       player.status = 'correct';

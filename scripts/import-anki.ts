@@ -45,7 +45,7 @@ for (const request of requests) {
     const field = (name: string) => note.fields[name]?.value ?? '';
     const parsed = parseNote(field);
     if (!parsed) {
-      unreadable.push(field('問題') || field('Sentence') || '(no question field)');
+      unreadable.push(field('問題') || field('Sentence') || field('Shinjitai') || '(no question field)');
       continue;
     }
     const canDraw = (question: Question) => [...question.answers[0]!].every((character) => kanji[character]);
