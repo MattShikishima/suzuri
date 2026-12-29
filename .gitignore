@@ -1,5 +1,6 @@
 node_modules/
 dist/
 .env
-# Made from a personal Anki deck, and quotes dictionaries.
-data/questions.json
+# Questions are made from personal Anki decks, and quote dictionaries.
+data/*
+!data/kanji.json

@@ -8,6 +8,12 @@ export interface Question {
   meaning: string;
 }
 
+/** One file in data/decks. */
+export interface Deck {
+  name: string;
+  questions: Question[];
+}
+
 /** Shuffle a copy, so every question comes up once before any repeats. */
 export function shuffled<T>(items: readonly T[]): T[] {
   const out = [...items];

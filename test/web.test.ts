@@ -14,8 +14,8 @@ async function start(t: TestContext, options: Partial<WebOptions> = {}): Promise
   writeFileSync(join(site, 'index.html'), 'page');
   const server = startWeb({
     site,
-    questions: [{ before: '', reading: 'アイクチ', after: 'に鍔', answers: ['匕首'], meaning: '意味' }],
-    settings: () => ({ points: 5, seconds: 60 }),
+    questions: () => [{ before: '', reading: 'アイクチ', after: 'に鍔', answers: ['匕首'], meaning: '意味' }],
+    settings: () => ({ deck: '諺', points: 5, seconds: 60 }),
     grade: () => ({ answer: null, readAs: '？' }),
     strokes: () => [],
     identify: async (code) => {
@@ -56,7 +56,7 @@ test('serves only the built page', async (t) => {
   const port = await start(t);
   const status = async (path: string) => (await fetch(`http://127.0.0.1:${port}${path}`)).status;
   assert.equal(await status('/?frame_id=1'), 200);
-  for (const path of ['/.env', '/%2e%2e/.env', '/data/questions.json', '/questions.json', '/server/index.ts']) {
+  for (const path of ['/.env', '/%2e%2e/.env', '/data/kanji.json', '/data/decks/%E5%9B%BD%E5%AD%97.json', '/server/index.ts']) {
     assert.equal(await status(path), 404, path);
   }
 });

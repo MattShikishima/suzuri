@@ -1,9 +1,9 @@
 // The quiz server. With --local it runs without Discord, for testing.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Bot, DEFAULTS, formatResults, identify } from './discord.ts';
 import { grade, prepare, toLine, type KanjiFile } from './grade.ts';
-import type { Question } from './questions.ts';
+import type { Deck } from './questions.ts';
 import { startWeb } from './web.ts';
 
 const local = process.argv.includes('--local');
@@ -22,8 +22,19 @@ function load<T>(name: string, help: string): T {
 }
 
 const file = load<KanjiFile>('kanji.json', 'See "Stroke data" in README.md.');
-const questions = load<Question[]>('questions.json', 'See "Import questions" in README.md.');
-if (!questions.length) fail('data/questions.json has no questions.');
+const deckFolder = new URL('../data/decks/', import.meta.url);
+const deckFiles = existsSync(deckFolder) ? readdirSync(deckFolder).filter((name) => name.endsWith('.json')) : [];
+// The biggest deck comes first, which makes it the usual one.
+const decks = deckFiles
+  .map((name) => load<Deck>(`decks/${encodeURIComponent(name)}`, ''))
+  .filter((deck) => deck.questions.length)
+  .sort((a, b) => b.questions.length - a.questions.length);
+if (!decks.length) fail('There are no questions in data/decks. See "Import questions" in README.md.');
+const byName = new Map(decks.map((deck) => [deck.name, deck.questions]));
+const deckNames = [...byName.keys()];
+/** With --local, the deck to use can follow it. */
+const localDeck = process.argv[3] ?? deckNames[0]!;
+if (local && !byName.has(localDeck)) fail(`There is no deck "${localDeck}". Choose from: ${deckNames.join(', ')}`);
 const known = prepare(file);
 
 const env = {
@@ -37,13 +48,13 @@ if (!local) {
   if (missing.length) fail(`Missing from .env: ${missing.map(([, name]) => name).join(', ')}. See .env.example.`);
 }
 
-const bot = local ? null : new Bot();
+const bot = local ? null : new Bot(deckNames);
 const server = startWeb({
   site: fileURLToPath(new URL('../dist', import.meta.url)),
-  questions,
+  questions: (deck) => byName.get(deck)!,
   grade: (boxes, answers) => grade(boxes.map((box) => box.map(toLine)), answers, known),
   strokes: (kanji) => file.kanji[kanji] ?? [],
-  settings: (channelId) => bot?.settings(channelId) ?? DEFAULTS,
+  settings: (channelId) => bot?.settings(channelId) ?? { ...DEFAULTS, deck: localDeck },
   identify: (code, instanceId) => identify(env, code, instanceId),
   allowGuests: local,
   onOver: (channelId, summary) => {
@@ -53,6 +64,7 @@ const server = startWeb({
 });
 server.on('error', (error) => fail(`Could not start on port ${port}: ${error.message}`));
 server.listen(port, 'localhost', () => {
-  console.log(`${questions.length} questions. Listening on http://localhost:${port}`);
+  console.log(`Decks: ${decks.map((deck) => `${deck.name} (${deck.questions.length})`).join(', ')}`);
+  console.log(`Listening on http://localhost:${port}`);
 });
 await bot?.start(env.token);

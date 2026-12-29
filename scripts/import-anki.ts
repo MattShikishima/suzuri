@@ -1,14 +1,14 @@
-// Turns an Anki deck into questions. Anki must be running with AnkiConnect.
+// Turns Anki decks into questions. Anki must be running with AnkiConnect.
 // This only reads from Anki.
-// Usage: npm run import-anki -- "deck name"
-import { readFileSync, writeFileSync } from 'node:fs';
+// Usage: npm run import-anki -- "deck name" "another deck" …
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { KanjiFile } from '../server/grade.ts';
-import type { Question } from '../server/questions.ts';
+import type { Deck, Question } from '../server/questions.ts';
 import { parseNote } from './parse-note.ts';
 
-const deck = process.argv[2];
-if (!deck) {
-  console.error('Usage: npm run import-anki -- "deck name"');
+const ankiDecks = process.argv.slice(2);
+if (!ankiDecks.length) {
+  console.error('Usage: npm run import-anki -- "deck name" "another deck" …');
   process.exit(1);
 }
 
@@ -26,29 +26,38 @@ interface Note {
   fields: Record<string, { value: string }>;
 }
 
-const ids = await anki<number[]>('findNotes', { query: `"deck:${deck}"` });
-if (!ids.length) throw new Error(`No notes found in "${deck}"`);
-const notes = await anki<Note[]>('notesInfo', { notes: ids });
-
 const dataFolder = new URL('../data/', import.meta.url);
 const { kanji } = JSON.parse(
   readFileSync(new URL('kanji.json', dataFolder), 'utf8'),
 ) as KanjiFile;
+mkdirSync(new URL('decks/', dataFolder), { recursive: true });
 
-const questions: Question[] = [];
-const unreadable: string[] = [];
-const ungradable: string[] = [];
-for (const note of notes) {
-  const question = parseNote((name) => note.fields[name]?.value ?? '');
-  if (!question) unreadable.push(note.fields['問題']?.value ?? '(no 問題 field)');
-  else if ([...question.answers[0]!].some((character) => !kanji[character])) {
-    ungradable.push(question.answers[0]!);
-  } else questions.push(question);
-}
+for (const ankiDeck of ankiDecks) {
+  const ids = await anki<number[]>('findNotes', { query: `"deck:${ankiDeck}"` });
+  if (!ids.length) throw new Error(`No notes found in "${ankiDeck}"`);
+  const notes = await anki<Note[]>('notesInfo', { notes: ids });
 
-writeFileSync(new URL('questions.json', dataFolder), JSON.stringify(questions));
-console.log(`Imported ${questions.length} of ${notes.length} notes.`);
-if (ungradable.length) {
-  console.log(`Skipped ${ungradable.length} with no stroke data: ${ungradable.join(' ')}`);
+  const questions: Question[] = [];
+  const unreadable: string[] = [];
+  const ungradable: string[] = [];
+  for (const note of notes) {
+    const field = (name: string) => note.fields[name]?.value ?? '';
+    const question = parseNote(field);
+    if (!question) unreadable.push(field('問題') || field('Sentence') || '(no question field)');
+    else if ([...question.answers[0]!].some((character) => !kanji[character])) {
+      ungradable.push(question.answers[0]!);
+    } else questions.push(question);
+  }
+
+  // "特殊::…::1 故事成語・諺" becomes "故事成語・諺".
+  const name = ankiDeck.split('::').at(-1)!.replace(/^[0-9A-Z]+\.?\s+/, '');
+  const deck: Deck = { name, questions };
+  const file = `decks/${encodeURIComponent(name.replaceAll('/', '／'))}.json`;
+  writeFileSync(new URL(file, dataFolder), JSON.stringify(deck));
+
+  console.log(`${name}: imported ${questions.length} of ${notes.length} notes.`);
+  if (ungradable.length) {
+    console.log(`  Skipped ${ungradable.length} with no stroke data: ${ungradable.join(' ')}`);
+  }
+  if (unreadable.length) console.log(`  Skipped ${unreadable.length} not understood:`, unreadable);
 }
-if (unreadable.length) console.log(`Skipped ${unreadable.length} not understood:`, unreadable);

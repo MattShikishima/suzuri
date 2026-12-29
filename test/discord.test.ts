@@ -43,11 +43,11 @@ test('formats results, with shared places and a length limit', () => {
     { id: '2', name: 'B', score: 2 },
     { id: '3', name: 'C', score: 0 },
   ];
-  const settings = { points: 2, seconds: 60 };
+  const settings = { deck: '国字', points: 2, seconds: 60 };
   assert.equal(
     formatResults({ settings, standings, questions: [{ question, solvedBy: ['1', '2'] }, { question, solvedBy: [] }] }),
     [
-      '**書き取り: final scores** (first to 2)',
+      '**書き取り: final scores** (国字, first to 2)',
       '1. <@1>: 2',
       '1. <@2>: 2',
       '3. <@3>: 0',

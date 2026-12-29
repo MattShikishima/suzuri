@@ -28,7 +28,7 @@ export interface Summary {
 }
 
 export interface GameOptions {
-  questions: readonly Question[];
+  questions: (deck: string) => readonly Question[];
   /** Looked up when a game starts, so /kakitori can change them in between. */
   settings: () => Settings;
   grade: (boxes: FlatStroke[][], answers: readonly string[]) => Grade;
@@ -110,7 +110,9 @@ export class Game {
 
   start(): void {
     if (this.#playing) return;
-    this.#settings = this.#options.settings();
+    const settings = this.#options.settings();
+    if (settings.deck !== this.#settings.deck) this.#queue = [];
+    this.#settings = settings;
     this.#number = this.#idle = 0;
     this.#asked = [];
     for (const player of this.#players.values()) player.score = 0;
@@ -197,7 +199,7 @@ export class Game {
   }
 
   #ask(): void {
-    if (!this.#queue.length) this.#queue = shuffled(this.#options.questions);
+    if (!this.#queue.length) this.#queue = shuffled(this.#options.questions(this.#settings.deck));
     this.#question = this.#queue.pop()!;
     this.#number++;
     this.#tried = false;

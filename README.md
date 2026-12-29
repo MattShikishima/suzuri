@@ -6,9 +6,9 @@ Discord Activity), and the bot posts the scores.
 
 ## How a game works
 
-1. `/kakitori` posts a 書く button. Options: `points` needed to win (5) and
-   `seconds` to write one kanji (30). Each extra kanji in the answer adds 10
-   seconds.
+1. `/kakitori` posts a 書く button. Options: `deck` (the biggest one), `points`
+   needed to win (5) and `seconds` to write one kanji (30). Each extra kanji in
+   the answer adds 10 seconds.
 2. Players press 書く to join, and anyone presses Start.
 3. Everyone writes the 【reading】 in kanji. Retries are free. Once somebody is
    right, the others have 15 seconds left. Every right answer is worth 1 point.
@@ -40,19 +40,29 @@ With Anki running and AnkiConnect installed:
     npm install
     npm run import-anki -- "特殊::漢字 Writing::Level 準1-1::B. 漢字逞筆::1 故事成語・諺"
 
-This only reads from Anki. It needs the fields 問題 (with the reading in 【】),
-Kanji, 別答 and 意味, and skips notes whose kanji have no stroke data.
+You can name several decks at once. Each becomes a file in `data/decks`, and a
+choice in `/kakitori` after the next `npm start`. To remove a deck, delete its
+file.
 
-`data/questions.json` is in `.gitignore` because its meanings quote
-dictionaries. Players only receive a question's answer and meaning once it is
-over.
+This only reads from Anki, and skips notes whose kanji have no stroke data. It
+understands the notes of three decks:
+
+| Deck | Question | Answers | Meaning |
+| --- | --- | --- | --- |
+| 故事成語・諺 | 問題, with the reading in 【】 | Kanji, 別答 | 意味 |
+| 国字 | Sentence, with the reading in 【】 | Kanji, Alt | glos1 |
+| 対類 | 問題, Hint (⇔ or ≒) and the readings in 語群 | Kanji | glos2, glos1 |
+
+`data/decks` is in `.gitignore` because the meanings quote dictionaries. Players
+only receive a question's answer and meaning once it is over.
 
 ## Try it without Discord
 
     npm run dev
 
 Open http://localhost:5174/?name=A and http://localhost:5174/?name=B in two
-windows to play against yourself. The scores appear in the terminal.
+windows to play against yourself. The scores appear in the terminal. To choose a
+deck, run `npm run dev -- 国字`.
 
 ## Run it in Discord
 

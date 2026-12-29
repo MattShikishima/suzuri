@@ -1,6 +1,8 @@
 // Messages between the canvas page and the server.
 
 export interface Settings {
+  /** The name of the deck the questions come from. */
+  deck: string;
   /** The first player to reach this many points wins. */
   points: number;
   /** Time to write one kanji. Longer answers get EXTRA_SECONDS more for each further kanji. */
@@ -9,8 +11,8 @@ export interface Settings {
 
 export const EXTRA_SECONDS = 10;
 
-export function describeRules({ points, seconds }: Settings): string {
-  return `first to ${points}, ${seconds} seconds a question plus ${EXTRA_SECONDS} for each extra kanji`;
+export function describeRules({ deck, points, seconds }: Settings): string {
+  return `${deck}, first to ${points}, ${seconds} seconds a question plus ${EXTRA_SECONDS} for each extra kanji`;
 }
 
 /** One stroke as [x, y, x, y, …]. */

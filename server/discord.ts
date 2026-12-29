@@ -19,7 +19,7 @@ import type { Identity } from './web.ts';
 
 const API = 'https://discord.com/api/v10';
 const OPEN_CANVAS = 'open-canvas';
-export const DEFAULTS: Settings = { points: 5, seconds: 30 };
+export const DEFAULTS = { points: 5, seconds: 30 };
 /** Discord accepts follow-ups for 15 minutes. Stop a little earlier. */
 const FOLLOW_UP_LIMIT = 14.5 * 60_000;
 /** Most questions listed in the results, so they fit in one message. */
@@ -93,43 +93,54 @@ export function formatResults({ settings, standings, questions }: Summary): stri
     return `${q.before}【${q.reading}】${q.after} → **${q.answers[0]}** ${who}`;
   });
   const hidden = questions.length - shown.length;
-  const heading = `**書き取り: final scores** (first to ${settings.points})`;
+  const heading = `**書き取り: final scores** (${settings.deck}, first to ${settings.points})`;
   const lines = [heading, ...scores, '', ...(hidden ? [`(${hidden} earlier questions not shown)`] : []), ...list];
   while (lines.join('\n').length > 2000) lines.pop();
   return lines.join('\n');
 }
 
-const command = new SlashCommandBuilder()
-  .setName('kakitori')
-  .setDescription('Start a 書き取り quiz in this channel')
-  .addIntegerOption((option) =>
-    option
-      .setName('points')
-      .setDescription(`Points needed to win (normally ${DEFAULTS.points})`)
-      .setMinValue(1)
-      .setMaxValue(50),
-  )
-  .addIntegerOption((option) =>
-    option
-      .setName('seconds')
-      .setDescription(`Time to write one kanji (normally ${DEFAULTS.seconds}). Each extra kanji adds ${EXTRA_SECONDS}.`)
-      .setMinValue(15)
-      .setMaxValue(300),
-  )
-  .setIntegrationTypes(ApplicationIntegrationType.GuildInstall, ApplicationIntegrationType.UserInstall)
-  .setContexts(
-    InteractionContextType.Guild,
-    InteractionContextType.BotDM,
-    InteractionContextType.PrivateChannel,
-  );
+const buildCommand = (decks: readonly string[]) =>
+  new SlashCommandBuilder()
+    .setName('kakitori')
+    .setDescription('Start a 書き取り quiz in this channel')
+    .addStringOption((option) =>
+      option
+        .setName('deck')
+        .setDescription(`Where the questions come from (normally ${decks[0]})`)
+        .addChoices(decks.map((name) => ({ name, value: name }))),
+    )
+    .addIntegerOption((option) =>
+      option
+        .setName('points')
+        .setDescription(`Points needed to win (normally ${DEFAULTS.points})`)
+        .setMinValue(1)
+        .setMaxValue(50),
+    )
+    .addIntegerOption((option) =>
+      option
+        .setName('seconds')
+        .setDescription(`Time to write one kanji (normally ${DEFAULTS.seconds}). Each extra kanji adds ${EXTRA_SECONDS}.`)
+        .setMinValue(15)
+        .setMaxValue(300),
+    )
+    .setIntegrationTypes(ApplicationIntegrationType.GuildInstall, ApplicationIntegrationType.UserInstall)
+    .setContexts(
+      InteractionContextType.Guild,
+      InteractionContextType.BotDM,
+      InteractionContextType.PrivateChannel,
+    );
 
 export class Bot {
+  readonly #decks: readonly string[];
   readonly #client = new Client({ intents: [GatewayIntentBits.Guilds] });
   readonly #settings = new Map<string, Settings>();
   /** Recent commands and button presses by channel, newest first. */
   readonly #recent = new Map<string, (ChatInputCommandInteraction | ButtonInteraction)[]>();
 
-  constructor() {
+  /** `decks` are the names to choose from. The first is the usual one. */
+  constructor(decks: readonly string[]) {
+    this.#decks = decks;
+    const command = buildCommand(decks);
     this.#client.once(Events.ClientReady, async (ready) => {
       // create() adds or updates this one command. set() would replace the whole
       // list, including the "Launch" command Discord makes for Activities.
@@ -146,7 +157,7 @@ export class Bot {
   }
 
   settings(channelId: string | null): Settings {
-    return this.#settings.get(channelId ?? '') ?? DEFAULTS;
+    return this.#settings.get(channelId ?? '') ?? { ...DEFAULTS, deck: this.#decks[0]! };
   }
 
   async postResults(channelId: string, summary: Summary): Promise<void> {
@@ -179,8 +190,11 @@ export class Bot {
   }
 
   async #handle(interaction: Interaction): Promise<void> {
-    if (interaction.isChatInputCommand() && interaction.commandName === command.name) {
+    if (interaction.isChatInputCommand() && interaction.commandName === 'kakitori') {
+      const deck = interaction.options.getString('deck') ?? '';
       const settings = {
+        // Discord can still offer a deck that has since been removed.
+        deck: this.#decks.includes(deck) ? deck : this.#decks[0]!,
         points: interaction.options.getInteger('points') ?? DEFAULTS.points,
         seconds: interaction.options.getInteger('seconds') ?? DEFAULTS.seconds,
       };

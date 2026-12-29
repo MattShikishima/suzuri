@@ -6,7 +6,7 @@ import { AFTER_FIRST, EMPTY_LIMIT, Game, IDLE_LIMIT, REVEAL, type Summary } from
 const RIGHT = [[[1]]];
 const WRONG = [[[0]]];
 const RIGHT_LINE = [[[1, 0, 1, 1]]];
-const settings = { points: 2, seconds: 30 };
+const settings = { deck: '諺', points: 2, seconds: 30 };
 let summaries: Summary[];
 let revealed: Writing[][];
 let emptied: number;
@@ -19,7 +19,7 @@ beforeEach(() => {
   revealed = [];
   emptied = 0;
   game = new Game({
-    questions: [{ before: '', reading: 'アイクチ', after: 'に鍔', answers: ['匕首', '合口'], meaning: '意味' }],
+    questions: () => [{ before: '', reading: 'アイクチ', after: 'に鍔', answers: ['匕首', '合口'], meaning: '意味' }],
     settings: () => settings,
     grade: (boxes) => ({ answer: boxes[0]![0]![0] === 1 ? '匕首' : null, readAs: '匕育' }),
     strokes: () => [[0, 0, 1, 1]],
@@ -53,7 +53,7 @@ test('gives 10 more seconds for each kanji after the first', () => {
     [['沈丁花', '瑞香'], 50_000],
   ] as const) {
     const timed = new Game({
-      questions: [{ before: '', reading: '', after: '', answers: [...answers], meaning: '' }],
+      questions: () => [{ before: '', reading: '', after: '', answers: [...answers], meaning: '' }],
       settings: () => settings,
       grade: () => ({ answer: null, readAs: '' }),
       strokes: () => [],
@@ -138,6 +138,29 @@ test('ends at the winning score and reports it once', () => {
   assert.deepEqual(summaries[0]!.questions.map((q) => q.solvedBy), [['b'], ['b']]);
   game.start();
   assert.equal(score('b'), 0, 'a new game starts from zero');
+});
+
+test('uses the deck chosen for each new game', () => {
+  let deck = '諺';
+  const chosen = new Game({
+    // Two questions each, so some of the first deck are left over.
+    questions: (name) => [1, 2].map(() => ({ before: '', reading: name, after: '', answers: ['一'], meaning: '' })),
+    settings: () => ({ ...settings, deck }),
+    grade: () => ({ answer: null, readAs: '' }),
+    strokes: () => [],
+    onChange: () => {},
+    onReveal: () => {},
+    onOver: () => {},
+    onEmpty: () => {},
+  });
+  chosen.join('a', 'Aki');
+  chosen.start();
+  deck = '国字';
+  assert.equal(chosen.view().prompt!.reading, '諺');
+  assert.equal(chosen.view().settings.deck, '諺', 'no change during a game');
+  chosen.end();
+  chosen.start();
+  assert.equal(chosen.view().prompt!.reading, '国字');
 });
 
 test('ends when nobody is trying', () => {
