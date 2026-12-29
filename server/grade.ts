@@ -63,6 +63,10 @@ export function toLine(flat: FlatStroke): Line {
   return Array.from({ length: flat.length / 2 }, (_, i) => [flat[i * 2]!, flat[i * 2 + 1]!] as const);
 }
 
+export function toLines(boxes: readonly (readonly FlatStroke[])[]): Line[][] {
+  return boxes.map((strokes) => strokes.map(toLine));
+}
+
 /**
  * Grade one word, given the strokes in each box and what the network makes of
  * them. Stroke order, count and direction are ignored, and any of the `variants`
@@ -70,13 +74,19 @@ export function toLine(flat: FlatStroke): Line {
  *
  * With a `mistake`, the exact form matters: variants don't count, and neither
  * does writing that is closer to the mistake.
+ *
+ * `shown` holds the strokes of a hint for each box, or none. Copying them is not enough.
  */
 export function grade(
   boxes: readonly (readonly Line[])[],
   readings: readonly Reading[],
   answers: readonly string[],
   known: Known,
-  { mistake = '', variants = new Map() }: { mistake?: string; variants?: Variants } = {},
+  {
+    mistake = '',
+    variants = new Map(),
+    shown = [],
+  }: { mistake?: string; variants?: Variants; shown?: readonly (readonly Line[])[] } = {},
 ): Grade {
   const mistakes = [...mistake];
   const allowed: Variants = mistake ? new Map() : variants;
@@ -84,7 +94,14 @@ export function grade(
     .map((answer) => ({ answer, spellings: spellings(answer, allowed) }))
     .filter((a) => a.spellings.length === boxes.length);
   const read = boxes.map((lines, i) =>
-    readKanji(lines, readings[i]!, [...new Set(possible.flatMap((a) => a.spellings[i]!))], known, mistakes[i]),
+    readKanji(
+      lines,
+      readings[i]!,
+      [...new Set(possible.flatMap((a) => a.spellings[i]!))],
+      known,
+      mistakes[i],
+      shown[i],
+    ),
   );
   const written = possible.find((a) =>
     a.spellings.every((ways, i) => ways.some((kanji) => read[i]!.accepted.has(kanji))),
@@ -111,6 +128,7 @@ function readKanji(
   expected: readonly string[],
   known: Known,
   mistake?: string,
+  shown: readonly Line[] = [],
 ): { accepted: Set<string>; looksLike: string | null } {
   const drawn = shape(lines);
   if (!drawn.length) return { accepted: new Set(), looksLike: null };
@@ -143,7 +161,7 @@ function readKanji(
   );
   const isMistake = (kanji: string) =>
     !!mistake && reading.score(kanji)! < reading.score(mistake)! && gap(kanji) * LENIENCY > gap(mistake);
-  const accepted = expected.filter(
+  let accepted = expected.filter(
     (kanji) => isRead(kanji) && isLikely(kanji) && gap(kanji) <= farthest && !isMistake(kanji),
   );
 
@@ -153,6 +171,8 @@ function readKanji(
     const limit = Math.min(nearest * LENIENCY_ALONE, mistake ? gap(mistake) : Infinity);
     if (nearest <= UNRECOGNISABLE) accepted.push(...unread.filter((kanji) => gap(kanji) <= limit));
   }
+  const gapToHint = distance(drawn, shape(shown));
+  accepted = accepted.filter((kanji) => gap(kanji) <= gapToHint);
   if (accepted.length) return { accepted: new Set(accepted), looksLike: closest(accepted) };
 
   const looksLike = gap(best) > gap(closestUnknown) * LENIENCY ? closestUnknown : best;

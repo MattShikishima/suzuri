@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from
 import { fileURLToPath } from 'node:url';
 import type { FlatStroke } from '../shared/protocol.ts';
 import { Bot, DEFAULTS, formatResults, identify } from './discord.ts';
-import { grade, prepare, prepareVariants, toLine, type KanjiFile, type VariantsFile } from './grade.ts';
+import { grade, prepare, prepareVariants, toLines, type KanjiFile, type VariantsFile } from './grade.ts';
 import type { Deck, Question } from './questions.ts';
 import { loadReader } from './reader.ts';
 import { startWeb } from './web.ts';
@@ -71,9 +71,9 @@ const bot = local ? null : new Bot(deckNames);
 const server = startWeb({
   site: fileURLToPath(new URL('../dist', import.meta.url)),
   questions: (deck) => byName.get(deck)!,
-  read: (boxes) => read(boxes.map((box) => box.map(toLine))),
-  grade: (boxes, readings, { answers, mistake }) =>
-    grade(boxes.map((box) => box.map(toLine)), readings, answers, known, { mistake, variants }),
+  read: (boxes) => read(toLines(boxes)),
+  grade: (boxes, readings, { answers, mistake }, shown) =>
+    grade(toLines(boxes), readings, answers, known, { mistake, variants, shown: toLines(shown) }),
   strokes: (kanji) => file.kanji[kanji] ?? [],
   settings: (channelId) => bot?.settings(channelId) ?? { ...DEFAULTS, deck: localDeck },
   identify: (code, instanceId) => identify(env, code, instanceId),

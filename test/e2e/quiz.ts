@@ -11,7 +11,7 @@ import { chromium, type FrameLocator, type Page, type WebSocketRoute } from 'pla
 import { build } from 'vite';
 import type { ToClient } from '../../shared/protocol.ts';
 import type { Summary } from '../../server/game.ts';
-import { grade, toLine, type KanjiFile } from '../../server/grade.ts';
+import { grade, toLines, type KanjiFile } from '../../server/grade.ts';
 import type { Question } from '../../server/questions.ts';
 import { startWeb } from '../../server/web.ts';
 import { known, readBoxes, variants } from '../helpers.ts';
@@ -192,9 +192,9 @@ export async function startQuiz(t: TestContext, { deck = DECK, points = 2, disco
     site,
     questions: () => deck,
     settings: () => ({ deck: '試し', points, seconds: 30 }),
-    read: (boxes) => readBoxes(boxes.map((box) => box.map(toLine))),
-    grade: (boxes, readings, { answers, mistake }) =>
-      grade(boxes.map((box) => box.map(toLine)), readings, answers, known, { mistake, variants }),
+    read: (boxes) => readBoxes(toLines(boxes)),
+    grade: (boxes, readings, { answers, mistake }, shown) =>
+      grade(toLines(boxes), readings, answers, known, { mistake, variants, shown: toLines(shown) }),
     strokes: (character) => kanji[character] ?? [],
     identify: async (code) => ({ id: code, name: code, room: 'i', channelId: 'c' }),
     allowGuests: !discord,

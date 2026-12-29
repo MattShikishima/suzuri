@@ -36,7 +36,8 @@ export interface GameOptions {
   questions: (deck: string) => Deck['questions'];
   /** Looked up when a game starts, so /kakitori can change them in between. */
   settings: () => Settings;
-  grade: (boxes: FlatStroke[][], readings: Reading[], question: Question) => Grade;
+  /** `shown` holds the strokes of a hint for each box that must not just copy them. */
+  grade: (boxes: FlatStroke[][], readings: Reading[], question: Question, shown: FlatStroke[][]) => Grade;
   strokes: (kanji: string) => FlatStroke[];
   onChange: () => void;
   /** A question ended. Called just before onChange. */
@@ -167,7 +168,7 @@ export class Game {
     if (!player) return null;
     this.#tried = true;
     this.#writing.set(id, boxes);
-    const grade = this.#options.grade(boxes, readings, this.#question!);
+    const grade = this.#options.grade(boxes, readings, this.#question!, this.#copyable(id, boxes));
     if (grade.answer) {
       const first = ![...this.#players.values()].some((other) => other.status === 'correct');
       player.status = 'correct';
@@ -269,6 +270,18 @@ export class Game {
     const player = this.#players.get(id);
     const open = this.#phase === 'question' && number === this.#number;
     return open && player?.status === 'writing' ? player : null;
+  }
+
+  /**
+   * What hints showed this player, for each box with fewer strokes than the kanji
+   * has. With all of them it is no copy, though the last dots of 代 hardly show in
+   * its shape.
+   */
+  #copyable(id: string, boxes: FlatStroke[][]): FlatStroke[][] {
+    const kanji = [...this.#question!.answers[0]!];
+    return (this.hintOf(id)?.boxes ?? []).map((shown, i) =>
+      (boxes[i]?.length ?? 0) < this.#options.strokes(kanji[i]!).length ? shown : [],
+    );
   }
 
   #ask(): void {

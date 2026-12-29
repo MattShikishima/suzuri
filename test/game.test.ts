@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 import type { FlatStroke, Writing } from '../shared/protocol.ts';
-import { AFTER_FIRST, EMPTY_LIMIT, Game, IDLE_LIMIT, REVEAL, type Summary } from '../server/game.ts';
+import { AFTER_FIRST, EMPTY_LIMIT, Game, type GameOptions, IDLE_LIMIT, REVEAL, type Summary } from '../server/game.ts';
 
 const RIGHT = [[[1]]];
 const WRONG = [[[0]]];
@@ -465,12 +465,12 @@ test('can be won with a granted point', () => {
   assert.deepEqual(summaries[0]!.questions.map((q) => q.solvedBy), [['a'], ['a']]);
 });
 
-test('shows a third of each kanji, then two thirds, but all only of a single stroke', () => {
+/** A question whose kanji are digits, each with as many strokes as it says. */
+function startDigits(grade: GameOptions['grade'] = () => ({ answer: null, readAs: '' })): Game {
   const digits = new Game({
     questions: () => [{ before: '', reading: '', after: '', answers: ['123457', '9'], meaning: '' }],
     settings: () => settings,
-    grade: () => ({ answer: null, readAs: '' }),
-    // As many strokes as the digit says.
+    grade,
     strokes: (digit) => Array.from({ length: Number(digit) }, (_, i) => [i, i, i, i]),
     onChange: () => {},
     onReveal: () => {},
@@ -479,13 +479,40 @@ test('shows a third of each kanji, then two thirds, but all only of a single str
     onEmpty: () => {},
   });
   digits.join('a', 'Aki');
+  digits.join('b', 'Ben');
   digits.start();
+  return digits;
+}
+
+test('shows a third of each kanji, then two thirds, but all only of a single stroke', () => {
+  const digits = startDigits();
   for (const expected of [[1, 1, 1, 2, 2, 3], [1, 1, 2, 3, 4, 5]]) {
     const { number, boxes } = digits.hint('a', 1)!;
     assert.equal(number, 1);
     assert.deepEqual(boxes.map((strokes) => strokes.length), expected);
     assert.deepEqual(boxes[5], Array.from({ length: expected[5]! }, (_, i) => [i, i, i, i]), 'the first strokes');
   }
+});
+
+test('tells the grader which strokes a player could have copied from a hint', () => {
+  const told: FlatStroke[][][] = [];
+  const digits = startDigits((_boxes, _readings, _question, shown) => {
+    told.push(shown);
+    return { answer: null, readAs: '' };
+  });
+  const { boxes } = digits.hint('a', 1)!;
+  const write = (...counts: number[]) => counts.map((count) => Array(count).fill([0, 0, 1, 1]) as FlatStroke[]);
+  digits.submit('a', 1, write(1, 1, 1, 2, 2, 3), []);
+  digits.submit('a', 1, write(1, 2, 3, 3, 5, 6), []);
+  digits.submit('a', 1, write(1), []);
+  digits.submit('b', 1, write(1, 1, 1, 2, 2, 3), []);
+  assert.deepEqual(told, [
+    [[], ...boxes.slice(1)],
+    // With every stroke of a kanji it is no copy.
+    [[], [], [], boxes[3], [], boxes[5]],
+    [[], ...boxes.slice(1)],
+    [],
+  ]);
 });
 
 test('gives each player two hints for each question', () => {

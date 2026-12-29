@@ -198,6 +198,24 @@ test('takes 屆 for 屆, though the network hardly tells it from 届', async () 
   assert.ok(accepted >= 18, `accepted ${accepted} of 20`);
 });
 
+test('wants more than the strokes that a hint showed', async () => {
+  for (const [kanji, count, mistake] of [['事', 6], ['介', 3], ['區', 8, '区']] as const) {
+    const shown = [model(kanji).slice(0, count)];
+    for (const lines of [model(kanji), untidy(kanji, 2, 3)]) {
+      const traced = [lines.slice(0, count)];
+      assert.equal((await gradeBoxes(traced, [kanji], { mistake })).answer, kanji, `${kanji} is a close call`);
+      assert.equal((await gradeBoxes(traced, [kanji], { mistake, shown })).answer, null, `${kanji} traced`);
+      assert.equal((await gradeBoxes([lines], [kanji], { mistake, shown })).answer, kanji, `${kanji} written`);
+    }
+  }
+  // 一 is shown whole. Other spellings than the one in the hint still count.
+  for (const [answer, written, counts] of [['一', '一', [1]], ['国', '國', [6]], ['堂堂', '堂々', [8, 8]]] as const) {
+    const boxes = [...written].map((kanji) => untidy(kanji, 3, 3));
+    const shown = [...answer].map((kanji, i) => model(kanji).slice(0, counts[i]));
+    assert.equal((await gradeBoxes(boxes, [answer], { variants, shown })).answer, answer, written);
+  }
+});
+
 test('ignores a stray tap', async () => {
   for (const [kanji, lines] of Object.entries(handwriting)) {
     const [xs, ys] = [lines.flat().map(([x]) => x), lines.flat().map(([, y]) => y)];

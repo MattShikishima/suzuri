@@ -25,7 +25,8 @@ question on a shared canvas (a Discord Activity), and the bot posts the scores.
 
 Grading is lenient: it ignores stroke order, stroke count and direction, and
 accepts 々 for a repeated kanji. 旧字体 and 異体字 count as the same kanji, except in
-the 旧字体 deck, where writing that is closer to the 新字体 is wrong.
+the 旧字体 deck, where writing that is closer to the 新字体 is wrong. After a hint,
+copying only the strokes it showed is not enough.
 
 ## Files
 
