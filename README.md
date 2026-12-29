@@ -38,7 +38,8 @@ copying only the strokes it showed is not enough.
     sees the pictures from `raster.ts`) and compares shapes (`recognise.ts`).
   - `compact.ts`: shrinks writing before players see each other's.
 - `shared/protocol.ts`: messages between the two.
-- `scripts/`: import questions and stroke data into `data/`.
+- `scripts/`: import questions and stroke data into `data/`, and put the quiz on a server.
+- `infra/`: the settings of that server, and the scripts that run there.
 - `test/`: run with `npm test`. `npm run test:e2e` also plays whole games in Chrome,
   which it looks for in `/usr/bin/google-chrome-stable` or `$CHROME`.
 
@@ -137,6 +138,61 @@ shows its version, how many quizzes are running and whether the bot is connected
 Until Discord verifies the app, the canvas only opens in DMs and servers with
 fewer than 25 members, for you, your developer team and your app testers.
 
+## Run it on a server
+
+This needs a new server with Debian 13 (x86-64, 2 GB of memory) where your SSH key
+works for root, and a hostname whose DNS records point to it.
+
+1. In this folder, set up the server. This installs Node and
+   [Caddy](https://caddyserver.com) for HTTPS, a firewall and automatic updates. It
+   also turns off SSH with a password or as root, so from now on you log in as `admin`:
+
+       git archive HEAD infra | ssh root@quiz.example.org 'tar x && infra/setup.sh quiz.example.org'
+
+   If it stops with an error, for example because the new server is still busy with
+   updates of its own, run it again.
+
+2. Add the server to `~/.ssh/config`. `ssh suzuri doas true` should print nothing:
+
+       Host suzuri
+           HostName quiz.example.org
+           User admin
+
+3. Stop the quiz on your PC, because an app can only run in one place. Then send its
+   credentials:
+
+       npm run set-credentials -- .env
+
+4. Test and build the last commit, and start it there with your questions:
+
+       npm run deploy
+
+5. **Activities > URL Mappings**: map the prefix `/` to the server's hostname.
+
+Later on:
+
+- **New code or questions:** `npm run deploy` again. It waits up to 10 minutes for a
+  running quiz to end; `npm run deploy -- --now` ends it and posts the scores. If the
+  new release doesn't work, the one before comes back.
+- **Go back:** `ssh suzuri /srv/suzuri/current/infra/switch.sh` lists the last 5
+  releases. Add the name of one to start it.
+- **Logs:** `ssh suzuri doas journalctl -u suzuri`, with `-f` to follow them. `-u caddy`
+  shows problems with HTTPS.
+- **Updates** install themselves. If one needs a restart, it happens at 5:00 server
+  time, unless someone is playing.
+- **After changing `infra/`:** commit, set up the server again and deploy:
+
+      git archive HEAD infra | ssh suzuri 'tar x && doas infra/setup.sh quiz.example.org'
+
+### Test with a second app
+
+To try changes on your PC while others play on the server, create a second app with
+steps 1 to 4 of [Run it in Discord](#run-it-in-discord), but put its credentials in
+`.env.dev`. Then continue there with `npm run start:dev` instead of `npm start`.
+
+You can also try out the server itself with the second app before you move the first
+one: use `.env.dev` in step 3, and change the URL mapping of the second app.
+
 ## License
 
 [MIT](LICENSE), except for two files in `data`, which keep the licenses of their
@@ -172,7 +228,7 @@ Answers that got the point through 合ってるはず are test cases too, and th
 counts how many of them are accepted now. `npm run dev` saves them there as well.
 `npm start` only saves your own, and only if you set `SAVE_SAMPLES_OF` in `.env` to
 your Discord user ID. Other players' writing is never saved. A quiz on a server
-saves it there; `npm run get-samples` copies it here, and needs an SSH alias `suzuri`.
+saves it there, and `npm run get-samples` copies it here.
 
 ## Stroke data
 
