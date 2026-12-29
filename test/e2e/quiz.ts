@@ -37,7 +37,7 @@ const discordPage = (player: string) => `<!doctype html><input id="chat">
       const config = { cdn_host: '', api_endpoint: '', environment: '' };
       const user = { id: '${player}', username: '${player}', discriminator: '0', avatar: null };
       reply({ cmd: 'DISPATCH', evt: 'READY', nonce: null, data: { v: 1, config, user } });
-    } else if (message?.cmd === 'AUTHORIZE') {
+    } else if (message?.cmd === 'AUTHORIZE' && message.args.client_id === '${APP}') {
       reply({ cmd: 'AUTHORIZE', evt: null, nonce: message.nonce, data: { code: '${player}' } });
     }
   });
@@ -177,12 +177,9 @@ export async function startQuiz(t: TestContext, { deck = DECK, points = 2, disco
   const folder = mkdtempSync(join(tmpdir(), 'suzuri-'));
   t.after(() => rmSync(folder, { recursive: true }));
   const site = join(folder, 'site');
-  process.env.VITE_DISCORD_CLIENT_ID = APP;
   await build({
     configFile: false,
     root: fileURLToPath(new URL('../../client', import.meta.url)),
-    // Not the project's own .env.
-    envDir: folder,
     logLevel: 'warn',
     build: { outDir: site },
   });

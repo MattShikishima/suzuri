@@ -21,7 +21,8 @@ const discordReady = new Promise<void>((resolve) => {
 async function logIn(): Promise<ToServer> {
   // Discord adds frame_id to the URL. Without it, this is an ordinary browser tab.
   if (!parameters.has('frame_id')) return { type: 'guest', name: parameters.get('name') ?? '' };
-  const clientId: string = import.meta.env.VITE_DISCORD_CLIENT_ID;
+  // Not built in, so that one build works for every app: Discord serves it from <client ID>.discordsays.com.
+  const clientId = location.hostname.split('.', 1)[0]!;
   sdk ??= new DiscordSDK(clientId, { disableConsoleLogOverride: true });
   const tooSlow = new Promise((_, reject) => setTimeout(reject, READY_LIMIT, new Error('Discord did not answer')));
   await Promise.race([sdk.ready(), discordReady, tooSlow]);
