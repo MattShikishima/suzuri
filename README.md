@@ -127,7 +127,8 @@ restarting it. After changing code or questions, restart `npm start`; the tunnel
 can keep running. Games in progress are lost on a restart.
 
 Without the bot in the server, scores are posted as a reply to the last
-`/kakitori` or 書く press, which Discord only allows for 15 minutes.
+`/kakitori` or 書く press, which Discord only allows for 15 minutes. `/kakitori` says
+so in a private note.
 
 Until Discord verifies the app, the canvas only opens in DMs and servers with
 fewer than 25 members, for you, your developer team and your app testers.

@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { Client } from 'discord.js';
+import {
+  ApplicationCommandType,
+  ChannelType,
+  Client,
+  InteractionContextType,
+  InteractionType,
+  MessageFlags,
+  PermissionFlagsBits,
+} from 'discord.js';
 import { Bot, formatResults, identify } from '../server/discord.ts';
 import type { Question } from '../server/questions.ts';
 
@@ -80,4 +88,87 @@ test('stays up when Discord has a problem', async (t) => {
   await new Bot(['諺']).start('token');
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(logged.mock.callCount(), 2);
+});
+
+/** The parts of a client that Discord's messages go through. */
+interface Internals {
+  actions: { InteractionCreate: { handle: (data: unknown) => void } };
+  channels: { _add: (data: unknown, guild: unknown) => void };
+  guilds: { _add: (data: unknown) => unknown };
+}
+
+interface Sent {
+  content: string;
+  flags?: number;
+}
+
+/** Start a bot in the server "g", with a channel "c" and a thread "t". */
+async function startBot(t: TestContext) {
+  let client!: Client;
+  t.mock.method(Client.prototype, 'login', async function (this: Client) {
+    client = this;
+    return '';
+  });
+  const bot = new Bot(['諺']);
+  await bot.start('token');
+  const { actions, channels, guilds } = client as unknown as Internals;
+  const guild = guilds._add({ id: 'g', unavailable: true });
+  channels._add({ id: 'c', type: ChannelType.GuildText }, guild);
+  channels._add({ id: 't', type: ChannelType.PublicThread, parent_id: 'c' }, guild);
+
+  /** Send /kakitori, and see which messages come back. */
+  async function kakitori(place: { context: InteractionContextType; guild_id?: string; channel?: string; can?: bigint }) {
+    const sent: Sent[] = [];
+    t.mock.method(client.rest, 'post', async (_: string, { body }: { body: Sent & { data?: Sent } }) => {
+      sent.push(body.data ?? body);
+      return { id: 'm', channel_id: 'c', author: { id: 'app' } };
+    });
+    actions.InteractionCreate.handle({
+      id: '1',
+      application_id: 'app',
+      type: InteractionType.ApplicationCommand,
+      token: 'token',
+      data: { id: '2', name: 'kakitori', type: ApplicationCommandType.ChatInput },
+      context: place.context,
+      ...(place.guild_id
+        ? { guild_id: place.guild_id, member: { user: { id: 'aki' }, roles: [], permissions: '0' } }
+        : { user: { id: 'aki' } }),
+      channel: { id: place.channel ?? 'c', type: ChannelType.GuildText },
+      app_permissions: String(place.can ?? 0n),
+      entitlements: [],
+      authorizing_integration_owners: {},
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.match(sent[0]!.content, /Press 書く to join/);
+    assert.ok(!sent[0]!.flags);
+    for (const note of sent.slice(1)) assert.equal(note.flags, MessageFlags.Ephemeral);
+    return sent.slice(1).map(({ content }) => content);
+  }
+  return { kakitori };
+}
+
+test('says privately if the scores may not arrive', async (t) => {
+  const { kakitori } = await startBot(t);
+  const { ViewChannel, SendMessages, SendMessagesInThreads, Administrator } = PermissionFlagsBits;
+  const inServer = { context: InteractionContextType.Guild, guild_id: 'g' };
+  const late = /only arrive if the quiz ends within about 15 minutes/;
+
+  assert.deepEqual(await kakitori({ ...inServer, can: ViewChannel | SendMessages }), []);
+  assert.deepEqual(await kakitori({ ...inServer, can: Administrator }), []);
+  assert.deepEqual(await kakitori({ ...inServer, channel: 't', can: ViewChannel | SendMessagesInThreads }), []);
+  assert.deepEqual(await kakitori({ context: InteractionContextType.BotDM }), []);
+
+  const cases = [
+    [{ ...inServer, can: ViewChannel | SendMessagesInThreads }, /"Send Messages"/],
+    [{ ...inServer, can: SendMessages }, /"View Channel"/],
+    [{ ...inServer, channel: 't', can: ViewChannel | SendMessages }, /"Send Messages in Threads"/],
+    [{ ...inServer, guild_id: 'other', can: ViewChannel | SendMessages }, /Add me to this server/],
+    [{ context: InteractionContextType.PrivateChannel, can: ViewChannel | SendMessages }, late],
+  ] as const;
+  for (const [place, fix] of cases) {
+    const notes = await kakitori(place);
+    assert.equal(notes.length, 1);
+    assert.match(notes[0]!, late);
+    assert.match(notes[0]!, fix);
+  }
 });

@@ -8,6 +8,7 @@ import {
   GatewayIntentBits,
   InteractionContextType,
   MessageFlags,
+  PermissionFlagsBits,
   SlashCommandBuilder,
   type ButtonInteraction,
   type ChatInputCommandInteraction,
@@ -98,6 +99,17 @@ export function formatResults({ settings, standings, questions }: Summary): stri
   const lines = [heading, ...scores, '', ...(hidden ? [`(${hidden} earlier questions not shown)`] : []), ...list];
   while (lines.join('\n').length > 2000) lines.pop();
   return lines.join('\n');
+}
+
+/** A warning for whoever starts a quiz where postResults() can only reply to a command or button. */
+function scoresNote(interaction: ChatInputCommandInteraction): string | null {
+  const late = 'The scores only arrive if the quiz ends within about 15 minutes of the last /kakitori or 書く press.';
+  if (!interaction.inGuild()) return interaction.context === InteractionContextType.BotDM ? null : late;
+  if (!interaction.inCachedGuild()) return `${late} Add me to this server to always get them.`;
+  const { ViewChannel, SendMessages, SendMessagesInThreads } = PermissionFlagsBits;
+  const inThread = interaction.channel?.isThread();
+  if (interaction.appPermissions.has([ViewChannel, inThread ? SendMessagesInThreads : SendMessages])) return null;
+  return `${late} Give me "View Channel" and "Send Messages${inThread ? ' in Threads' : ''}" here to always get them.`;
 }
 
 const buildCommand = (decks: readonly string[]) =>
@@ -212,6 +224,8 @@ export class Bot {
         components: [new ActionRowBuilder<ButtonBuilder>().addComponents(button)],
       });
       this.#remember(interaction);
+      const note = scoresNote(interaction);
+      if (note) await interaction.followUp({ content: note, flags: MessageFlags.Ephemeral });
     } else if (interaction.isButton() && interaction.customId === OPEN_CANVAS) {
       try {
         await interaction.launchActivity();
