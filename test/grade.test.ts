@@ -124,6 +124,11 @@ test('accepts 旧字体 and 異体字 for the usual form, and the other way roun
     ['闘', '鬪'],
     ['嘘', '噓'],
     ['繫船', '繋舩'],
+    // As printed on the official 漢検 準1級 answer sheet of 2026-06.
+    ['箪食', '簞食'],
+    ['飛騨', '飛驒'],
+    ['崖', '崕'],
+    ['雄弁', '雄辯'],
   ] as const) {
     assert.equal(grade(write(written), [answer], known, { variants }).answer, answer, `${written} for ${answer}`);
   }
