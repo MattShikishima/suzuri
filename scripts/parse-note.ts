@@ -65,13 +65,24 @@ function parseYoji(field: Field): Question[] {
   });
 }
 
+/**
+ * 新字体 that differ from their 旧字体 by about one stroke: a stroke more or less,
+ * a line that becomes two dots, or strokes that only lean another way. In real
+ * handwriting the two can't be told apart reliably.
+ */
+const TOO_SIMILAR = new Set(
+  '奥黄横殻穀巻圏黒墨舎舗騒盗凛隷冊鋭悦税脱尚益悔海梅侮敏毎繁寛漢嘆難謹勤器虚虜戸戻涙殺' +
+    '煮者著暑署緒諸猪渚都塚琢臭突類渉歩頻賓晴清精青靖徴懲徳隆晩勉免卑碑欄蘭練錬暦歴廊朗郎内致',
+);
+
 /** A 旧字体 note gives the 新字体, and asks for the older form. */
-function parseKyujitai(field: Field): Question | null {
+function parseKyujitai(field: Field): Question | [] | null {
   // 弁 replaced several kanji, so those notes show it in a word, such as 花弁.
   const [, before, modern, after] = /^(.*?)(弁|.$)(.*)$/su.exec(plain(field('Shinjitai')))!;
   const old = plain(field('Kanji'));
   if (length(before! + after!) && modern !== '弁') return null;
-  if (length(old) !== 1 || old === modern) return null;
+  if (length(old) !== 1) return null;
+  if (old === modern || TOO_SIMILAR.has(modern!)) return [];
   return {
     before: `旧字体：${before}`,
     reading: modern!,
@@ -83,8 +94,9 @@ function parseKyujitai(field: Field): Question | null {
 }
 
 /**
- * Turn a note into a question, or into several ways to ask it. Returns null for
- * other kinds of note. Each deck in the README has fields of its own.
+ * Turn a note into a question, or into several ways to ask it. The list is empty
+ * if the note isn't worth asking. Returns null for other kinds of note. Each deck
+ * in the README has fields of its own.
  */
 export function parseNote(field: Field): Question | Question[] | null {
   if (field('FirstHalf')) return parseYoji(field);

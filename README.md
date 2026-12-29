@@ -64,7 +64,9 @@ understands these notes:
 | 四字熟語 | FirstHalf or SecondHalf, with ChoicesHideBack or ChoicesHideFront | The other half, and the same half of Variants read the same way | Meaning, Variants, Source, KankenLevel, Synonyms |
 | 旧字体 | Shinjitai | Kanji | add. Remarks |
 
-For 四字熟語, the half to write is picked at random each time.
+For 四字熟語, the half to write is picked at random each time. 旧字体 that differ from
+the 新字体 by about one stroke are left out; the list is `TOO_SIMILAR` in
+`scripts/parse-note.ts`.
 
 `data/decks` is in `.gitignore` because the meanings quote dictionaries. Players
 only receive a question's answer and meaning once it is over.

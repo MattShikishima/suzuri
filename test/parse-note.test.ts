@@ -100,7 +100,8 @@ test('reads a 旧字体 note', () => {
     meaning: 'x',
   });
   assert.equal(parse({ Shinjitai: '弁当', Kanji: '辨' })!.after, '当');
-  assert.equal(parse({ Shinjitai: '煙', Kanji: '煙' }), null, 'both forms are the same');
+  assert.deepEqual(parseAll({ Shinjitai: '煙', Kanji: '煙' }), [], 'both forms are the same');
+  assert.deepEqual(parseAll({ Shinjitai: '欄', Kanji: '\uf91d' }), [], 'only a stroke apart');
 });
 
 test('rejects notes without a reading or an answer', () => {

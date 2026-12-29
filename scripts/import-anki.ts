@@ -41,6 +41,7 @@ for (const request of requests) {
   const questions: Deck['questions'] = [];
   const unreadable: string[] = [];
   const ungradable: string[] = [];
+  const tooSimilar: string[] = [];
   for (const note of notes) {
     const field = (name: string) => note.fields[name]?.value ?? '';
     const parsed = parseNote(field);
@@ -48,10 +49,15 @@ for (const request of requests) {
       unreadable.push(field('問題') || field('Sentence') || field('Shinjitai') || '(no question field)');
       continue;
     }
+    const all = [parsed].flat();
+    if (!all.length) {
+      tooSimilar.push(field('Shinjitai'));
+      continue;
+    }
     const canDraw = (question: Question) => [...question.answers[0]!].every((character) => kanji[character]);
-    const ways = [parsed].flat().filter(canDraw);
+    const ways = all.filter(canDraw);
     if (ways.length) questions.push(ways.length === 1 ? ways[0]! : ways);
-    else ungradable.push([parsed].flat().map((question) => question.answers[0]).join(''));
+    else ungradable.push(all.map((question) => question.answers[0]).join(''));
   }
 
   // "特殊::…::1 故事成語・諺" becomes "故事成語・諺".
@@ -63,6 +69,9 @@ for (const request of requests) {
   console.log(`${name}: imported ${questions.length} of ${notes.length} notes.`);
   if (ungradable.length) {
     console.log(`  Skipped ${ungradable.length} with no stroke data: ${ungradable.join(' ')}`);
+  }
+  if (tooSimilar.length) {
+    console.log(`  Skipped ${tooSimilar.length} too similar to the 新字体: ${tooSimilar.join('')}`);
   }
   if (unreadable.length) console.log(`  Skipped ${unreadable.length} not understood:`, unreadable);
 }
