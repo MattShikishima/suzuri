@@ -113,7 +113,7 @@ export class Game {
     const settings = this.#options.settings();
     if (settings.deck !== this.#settings.deck) this.#queue = [];
     this.#settings = settings;
-    this.#number = this.#idle = 0;
+    this.#idle = 0;
     this.#asked = [];
     for (const player of this.#players.values()) {
       if (player.connected) player.score = 0;

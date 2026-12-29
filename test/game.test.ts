@@ -225,7 +225,8 @@ test('counts the open question when a quiz is ended early, if anyone tried it', 
   game.end();
   assert.equal(summaries.length, 0, 'nothing to report');
   game.start();
-  game.submit('a', 1, RIGHT);
+  assert.equal(game.submit('a', 1, RIGHT), null, 'an answer to the first quiz');
+  game.submit('a', 2, RIGHT);
   game.end();
   assert.deepEqual(summaries[0]!.standings.map((s) => [s.id, s.score]), [['a', 1], ['b', 0]]);
   assert.deepEqual(summaries[0]!.questions.map((q) => q.solvedBy), [['a']]);

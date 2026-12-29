@@ -67,10 +67,9 @@ function show(next: GameView): void {
   const me = next.players.find((player) => player.id === you);
   const canWrite = next.phase === 'question' && me?.status === 'writing';
   const playing = next.phase === 'question' || next.phase === 'reveal';
-  const newQuestion =
-    next.phase === 'question' && (previous?.phase !== 'question' || previous.number !== next.number);
+  const newQuestion = previous?.number !== next.number;
 
-  if (newQuestion || !previous) boxes.reset();
+  if (newQuestion) boxes.reset();
   boxes.enabled = canWrite;
   for (const button of document.querySelectorAll<HTMLButtonElement>('.pen')) {
     button.disabled = !canWrite;

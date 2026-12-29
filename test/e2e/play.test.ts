@@ -52,6 +52,35 @@ test('two players play a whole game', async (t) => {
   assert.deepEqual(problems, []);
 });
 
+test('empties the boxes for a new question, even after a lost connection', async (t) => {
+  const { open } = await startQuiz(t);
+  const aki = await open('Aki');
+  await aki.see('#players', 'Aki');
+  const ben = await open('Ben');
+  await aki.see('#players', 'Ben');
+  await aki.click('#main');
+  await ben.see('#main', 'Submit');
+  await ben.write('一');
+  await ben.goOffline();
+  await aki.see('#players .away', 'Ben');
+  await aki.click('#end');
+  await aki.click('#main');
+  ben.comeBack();
+  await ben.see('#main:enabled', 'Submit');
+  await ben.click('#main');
+  await ben.see('#result', 'Write something first.');
+
+  await ben.write('一');
+  await ben.goOffline();
+  await aki.click('#give-up');
+  await aki.click('#main');
+  await aki.see('#main', 'Submit');
+  await aki.click('#give-up');
+  ben.comeBack();
+  await ben.see('#main', 'Next');
+  await ben.see('#writing figure:last-child', 'No answer');
+});
+
 test('someone outside Discord is told where to go', async (t) => {
   const { open } = await startQuiz(t, { discord: true });
   const player = await open('Aki');

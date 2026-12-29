@@ -33,7 +33,7 @@ export interface PlayerView {
 export interface GameView {
   phase: Phase;
   settings: Settings;
-  /** Counts up from 1 in each game. */
+  /** Counts up from 1, also from one game to the next, so no two questions share it. */
   number: number;
   /** Milliseconds until the phase ends by itself. */
   remaining: number | null;

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { createServer } from 'node:tls';
 import { fileURLToPath } from 'node:url';
-import { chromium, type FrameLocator, type Page } from 'playwright-core';
+import { chromium, type FrameLocator, type Page, type WebSocketRoute } from 'playwright-core';
 import { build } from 'vite';
 import type { Summary } from '../../server/game.ts';
 import { grade, toLine, type KanjiFile } from '../../server/grade.ts';
@@ -75,11 +75,33 @@ export class Player {
   /** The quiz itself, which Discord shows in a frame. */
   readonly quiz: Page | FrameLocator;
   readonly #deck: readonly Question[];
+  #socket: WebSocketRoute | null = null;
+  #offline = false;
 
   constructor(page: Page, quiz: Page | FrameLocator, deck: readonly Question[]) {
     this.page = page;
     this.quiz = quiz;
     this.#deck = deck;
+  }
+
+  /** Go through this object, so that the connection can be cut. */
+  async watchConnection(): Promise<void> {
+    await this.page.routeWebSocket(/\/ws$/, (socket) => {
+      if (this.#offline) return void socket.close();
+      const server = socket.connectToServer();
+      socket.onClose(() => server.close());
+      this.#socket = socket;
+    });
+  }
+
+  async goOffline(): Promise<void> {
+    this.#offline = true;
+    await this.#socket?.close();
+    await this.see('#result', 'Reconnecting…');
+  }
+
+  comeBack(): void {
+    this.#offline = false;
   }
 
   /** Wait until the element says this. */
@@ -108,7 +130,8 @@ export class Player {
 
   /** Write a word with a pen, one kanji in each box, in place of what is there. */
   async write(word: string): Promise<void> {
-    await this.click('#clear');
+    // Not a real click, which would give the quiz the keyboard before any writing.
+    await this.quiz.locator('#clear').dispatchEvent('click');
     const devtools = await this.page.context().newCDPSession(this.page);
     for (const [i, character] of [...word].entries()) {
       const boxes = this.quiz.locator('#boxes canvas');
@@ -194,8 +217,10 @@ export async function startQuiz(t: TestContext, { deck = DECK, points = 2, disco
     const page = await (await browser.newContext({ viewport: size })).newPage();
     page.setDefaultTimeout(8000);
     page.on('pageerror', (error) => problems.push(error.message));
+    const player = new Player(page, discord ? page.frameLocator('iframe') : page, deck);
+    await player.watchConnection();
     await page.goto(discord ? `https://discord.com/${name}` : `http://127.0.0.1:${port}/?name=${encodeURIComponent(name)}`);
-    return new Player(page, discord ? page.frameLocator('iframe') : page, deck);
+    return player;
   }
   return { open, results, problems };
 }
