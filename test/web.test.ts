@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import type { AddressInfo } from 'node:net';
+import { connect as openSocket, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -61,7 +62,20 @@ test('serves only the built page', async (t) => {
   }
 });
 
-test('turns away guests and bad logins', async (t) => {
+test('survives paths that are not valid URLs', async (t) => {
+  const port = await start(t);
+  // fetch() would tidy these up, so write the request by hand.
+  for (const path of ['//', '///', '/\\', '//[', 'http://']) {
+    const reply = await new Promise<string>((resolve, reject) => {
+      const socket = openSocket(port, '127.0.0.1', () => socket.end(`GET ${path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n`));
+      let text = '';
+      socket.on('data', (data) => (text += data)).on('end', () => resolve(text)).on('error', reject);
+    });
+    assert.match(reply, /^HTTP\/1.1 404 /, path);
+  }
+});
+
+test('turns away guests and bad logins', { timeout: 10_000 }, async (t) => {
   t.mock.method(console, 'error', () => {});
   const port = await start(t);
   for (const hello of [{ type: 'guest', name: 'x' }, { type: 'join', code: 'bad', instanceId: 'i' }, { type: 'resume', session: 'x' }]) {
@@ -70,7 +84,52 @@ test('turns away guests and bad logins', async (t) => {
     player.send(hello);
     await player.wait('rejected');
     assert.ok(!player.received.some((message) => message.type === 'game'), hello.type);
+    if (player.socket.readyState !== WebSocket.CLOSED) await once(player.socket, 'close');
   }
+});
+
+test('keeps going when a message causes an error', { timeout: 10_000 }, async (t) => {
+  const logged = t.mock.method(console, 'error', () => {});
+  let broken = true;
+  const port = await start(t, {
+    questions: () => {
+      if (broken) throw new Error('no such deck');
+      return [{ before: '', reading: 'アイクチ', after: '', answers: ['匕首'], meaning: '' }];
+    },
+  });
+  const player = await connect(t, port);
+  player.send({ type: 'join', code: 'good', instanceId: 'i' });
+  await player.wait('welcome');
+  player.send({ type: 'start' });
+  while (!logged.mock.callCount()) await new Promise((resolve) => setTimeout(resolve, 5));
+  broken = false;
+  player.send({ type: 'start' });
+  await player.wait('game', (message) => message.game.phase === 'question');
+});
+
+test('grades one answer at a time from each player, whatever they connect with', async (t) => {
+  let graded = 0;
+  const port = await start(t, {
+    grade: () => {
+      graded++;
+      // Grading holds everything up for longer than the gap between answers.
+      const end = Date.now() + 600;
+      while (Date.now() < end);
+      return { answer: null, readAs: '？' };
+    },
+  });
+  const [desk, tablet] = [await connect(t, port), await connect(t, port)];
+  desk.send({ type: 'join', code: 'good', instanceId: 'i' });
+  const { session } = await desk.wait('welcome');
+  tablet.send({ type: 'resume', session });
+  await tablet.wait('welcome');
+  desk.send({ type: 'start' });
+  await tablet.wait('game', (message) => message.game.phase === 'question');
+  const answer = { type: 'submit', number: 1, boxes: [[[0.1, 0.2, 0.3, 0.4]]] };
+  for (let i = 0; i < 4; i++) for (const device of [desk, tablet]) device.send(answer);
+  for (const device of [desk, tablet]) device.send({ type: 'give up', number: 1 });
+  await desk.wait('game', (message) => message.game.phase === 'reveal');
+  assert.equal(graded, 1);
 });
 
 test('runs a game, hides the answer, and survives nonsense', async (t) => {

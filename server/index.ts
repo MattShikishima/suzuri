@@ -61,8 +61,9 @@ const server = startWeb({
   identify: (code, instanceId) => identify(env, code, instanceId),
   allowGuests: local,
   onOver: (channelId, summary) => {
-    if (bot && channelId) void bot.postResults(channelId, summary);
-    else console.log(formatResults(summary));
+    if (bot && channelId) {
+      bot.postResults(channelId, summary).catch((error) => console.error('Could not post the scores:', error));
+    } else console.log(formatResults(summary));
   },
 });
 server.on('error', (error) => fail(`Could not start on port ${port}: ${error.message}`));

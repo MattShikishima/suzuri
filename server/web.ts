@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { extname, join } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
-import type { ToClient } from '../shared/protocol.ts';
+import type { ToClient, ToServer } from '../shared/protocol.ts';
 import { Game, type GameOptions, type Summary } from './game.ts';
 import { readMessage } from './messages.ts';
 
@@ -30,6 +30,8 @@ interface Room {
   game: Game;
   /** Every open connection, and whose it is. */
   sockets: Map<WebSocket, string>;
+  /** When each player's last answer had been graded. */
+  graded: Map<string, number>;
 }
 
 const TYPES: Record<string, string> = {
@@ -53,7 +55,8 @@ export function startWeb(options: WebOptions): Server {
   }
 
   const server = createServer((request, response) => {
-    const file = files.get(new URL(request.url ?? '/', 'http://localhost').pathname);
+    // Not new URL(), which throws for paths such as //.
+    const file = files.get(request.url!.split('?', 1)[0]!);
     if (!file || (request.method !== 'GET' && request.method !== 'HEAD')) {
       response.writeHead(404).end('Not found');
       return;
@@ -85,16 +88,18 @@ export function startWeb(options: WebOptions): Server {
         for (const [session, identity] of sessions) if (identity.room === key) sessions.delete(session);
       },
     });
-    const room: Room = { game, sockets };
+    const room: Room = { game, sockets, graded: new Map() };
     rooms.set(key, room);
     return room;
   }
 
   const sockets = new WebSocketServer({ server, path: '/ws', maxPayload: 1 << 20 });
+  // It repeats the server's own errors, which are for whoever started the server.
+  sockets.on('error', () => {});
   sockets.on('connection', (socket) => {
     let player: { id: string; room: Room } | null = null;
     let loggingIn = false;
-    let lastSubmit = 0;
+    let refused = false;
     let alive = true;
 
     const tooSlow = setTimeout(() => !player && socket.close(), LOGIN_LIMIT);
@@ -117,9 +122,14 @@ export function startWeb(options: WebOptions): Server {
       room.game.join(identity.id, identity.name);
     }
 
-    socket.on('message', async (data) => {
-      const message = readMessage(String(data));
-      if (!message) return;
+    /** Turn someone away. They need a new connection to try again. */
+    function reject(message: string): void {
+      refused = true;
+      send(socket, { type: 'rejected', message });
+      socket.close();
+    }
+
+    async function handle(message: ToServer): Promise<void> {
 
       if (player) {
         const { id, room } = player;
@@ -129,23 +139,21 @@ export function startWeb(options: WebOptions): Server {
         else if (message.type === 'ready') room.game.ready(id, message.number);
         else if (message.type === 'submit') {
           // Grading takes a moment, so one player can't hog the server.
-          if (Date.now() - lastSubmit < SUBMIT_GAP) return;
-          lastSubmit = Date.now();
+          if (Date.now() - (room.graded.get(id) ?? 0) < SUBMIT_GAP) return;
           const grade = room.game.submit(id, message.number, message.boxes);
+          room.graded.set(id, Date.now());
           if (grade) send(socket, { type: 'graded', number: message.number, ...grade });
         }
         return;
       }
 
-      if (loggingIn) return;
+      if (refused) return;
       if (message.type === 'resume') {
         const identity = sessions.get(message.session);
         if (identity) enter(identity, message.session);
-        else send(socket, { type: 'rejected', message: 'The quiz restarted' });
+        else reject('The quiz restarted');
       } else if (message.type === 'guest') {
-        if (!options.allowGuests) {
-          return send(socket, { type: 'rejected', message: 'Open this from Discord with /kakitori' });
-        }
+        if (!options.allowGuests) return reject('Open this from Discord with /kakitori');
         const id = `guest-${++guests}`;
         const name = message.name.trim().slice(0, 32) || `Guest ${guests}`;
         enter({ id, name, room: 'local', channelId: null }, randomUUID());
@@ -155,10 +163,20 @@ export function startWeb(options: WebOptions): Server {
           enter(await options.identify(message.code, message.instanceId), randomUUID());
         } catch (error) {
           console.error('Login failed:', error);
-          send(socket, { type: 'rejected', message: 'Discord login failed. Close the canvas and open it again' });
+          reject('Discord login failed. Close the canvas and open it again');
         }
         loggingIn = false;
       }
+    }
+
+    // One message at a time, in the order they came.
+    let queue = Promise.resolve();
+    socket.on('message', (data) => {
+      const message = readMessage(String(data));
+      if (!message || loggingIn) return;
+      queue = queue
+        .then(() => handle(message))
+        .catch((error) => console.error(`Could not handle "${message.type}":`, error));
     });
 
     socket.on('error', (error) => console.error('Connection problem:', error.message));

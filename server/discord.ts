@@ -144,9 +144,15 @@ export class Bot {
     this.#client.once(Events.ClientReady, async (ready) => {
       // create() adds or updates this one command. set() would replace the whole
       // list, including the "Launch" command Discord makes for Activities.
-      await ready.application.commands.create(command);
-      console.log(`Logged in as ${ready.user.tag}. /kakitori is registered.`);
+      try {
+        await ready.application.commands.create(command);
+        console.log(`Logged in as ${ready.user.tag}. /kakitori is registered.`);
+      } catch (error) {
+        console.error('Could not update /kakitori, so it stays as it was:', error);
+      }
     });
+    // Without this, a lost connection would end the process. It reconnects by itself.
+    this.#client.on(Events.Error, (error) => console.error('Discord connection problem:', error));
     this.#client.on(Events.InteractionCreate, (interaction) => {
       this.#handle(interaction).catch((error) => console.error('Interaction failed:', error));
     });

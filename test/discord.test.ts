@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { formatResults, identify } from '../server/discord.ts';
+import { Client } from 'discord.js';
+import { Bot, formatResults, identify } from '../server/discord.ts';
 import type { Question } from '../server/questions.ts';
 
 const credentials = { clientId: 'app', clientSecret: 'secret', token: 'token' };
@@ -58,4 +59,17 @@ test('formats results, with shared places and a length limit', () => {
   );
   const long = Array(40).fill({ question: { ...question, after: '長'.repeat(200) }, solvedBy: ['1'] });
   assert.ok(formatResults({ settings, standings, questions: long }).length <= 2000);
+});
+
+test('stays up when Discord has a problem', async (t) => {
+  const logged = t.mock.method(console, 'error', () => {});
+  t.mock.method(Client.prototype, 'login', async function (this: Client) {
+    const commands = { create: async () => Promise.reject(new Error('HTTP 503')) };
+    this.emit('clientReady', { user: { tag: 'suzuri#0' }, application: { commands } } as unknown as Client<true>);
+    this.emit('error', new Error('connection lost'));
+    return '';
+  });
+  await new Bot(['諺']).start('token');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(logged.mock.callCount(), 2);
 });
