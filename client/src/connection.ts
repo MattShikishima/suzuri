@@ -2,9 +2,20 @@ import { DiscordSDK } from '@discord/embedded-app-sdk';
 import type { ToClient, ToServer } from '../../shared/protocol.ts';
 
 const LONGEST_WAIT = 10_000;
+const READY_LIMIT = 15_000;
 const parameters = new URLSearchParams(location.search);
 
 let sdk: DiscordSDK | null = null;
+
+/**
+ * Discord says once that it is ready. SDK 2.5.0 throws that message away if the
+ * player has no avatar, and then waits forever, so listen for it here as well.
+ */
+const discordReady = new Promise<void>((resolve) => {
+  addEventListener('message', ({ data }) => {
+    if (Array.isArray(data) && data[0] === 1 && data[1]?.evt === 'READY') resolve();
+  });
+});
 
 /** Prove who we are. Discord shows a permission prompt the first time. */
 async function logIn(): Promise<ToServer> {
@@ -12,7 +23,8 @@ async function logIn(): Promise<ToServer> {
   if (!parameters.has('frame_id')) return { type: 'guest', name: parameters.get('name') ?? '' };
   const clientId: string = import.meta.env.VITE_DISCORD_CLIENT_ID;
   sdk ??= new DiscordSDK(clientId, { disableConsoleLogOverride: true });
-  await sdk.ready();
+  const tooSlow = new Promise((_, reject) => setTimeout(reject, READY_LIMIT, new Error('Discord did not answer')));
+  await Promise.race([sdk.ready(), discordReady, tooSlow]);
   const { code } = await sdk.commands.authorize({
     client_id: clientId,
     response_type: 'code',
