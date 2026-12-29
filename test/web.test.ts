@@ -101,7 +101,10 @@ test('keeps going when a message causes an error', { timeout: 10_000 }, async (t
   player.send({ type: 'join', code: 'good', instanceId: 'i' });
   await player.wait('welcome');
   player.send({ type: 'start' });
-  while (!logged.mock.callCount()) await new Promise((resolve) => setTimeout(resolve, 5));
+  for (let i = 0; !logged.mock.callCount(); i++) {
+    if (i > 200) throw new Error('Nothing was logged');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
   broken = false;
   player.send({ type: 'start' });
   await player.wait('game', (message) => message.game.phase === 'question');
@@ -127,7 +130,8 @@ test('grades one answer at a time from each player, whatever they connect with',
   await tablet.wait('game', (message) => message.game.phase === 'question');
   const answer = { type: 'submit', number: 1, boxes: [[[0.1, 0.2, 0.3, 0.4]]] };
   for (let i = 0; i < 4; i++) for (const device of [desk, tablet]) device.send(answer);
-  for (const device of [desk, tablet]) device.send({ type: 'give up', number: 1 });
+  // From the tablet, so that its own answers come first.
+  tablet.send({ type: 'give up', number: 1 });
   await desk.wait('game', (message) => message.game.phase === 'reveal');
   assert.equal(graded, 1);
 });

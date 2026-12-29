@@ -10,8 +10,10 @@ const BEFORE_NEXT = 1100;
 
 test('plays inside Discord with only the pen, Space and Enter', async (t) => {
   const { open, results, problems } = await startQuiz(t, { discord: true, points: 1 });
-  const [aki, ben] = await Promise.all([open('Aki'), open('Ben')]);
-  await aki.see('#players', /Ben/);
+  const aki = await open('Aki');
+  await aki.see('#players', 'Aki');
+  const ben = await open('Ben');
+  await aki.see('#players', 'Ben');
   await aki.click('#main');
   await Promise.all([aki.see('#main', 'Submit'), ben.see('#main', 'Submit')]);
   const word = await aki.answer();
