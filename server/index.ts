@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { Bot, DEFAULTS, formatResults, identify } from './discord.ts';
 import { grade, prepare, prepareVariants, toLine, type KanjiFile, type VariantsFile } from './grade.ts';
 import type { Deck } from './questions.ts';
+import { loadReader } from './reader.ts';
 import { startWeb } from './web.ts';
 
 const local = process.argv.includes('--local');
@@ -38,6 +39,9 @@ const deckNames = [...byName.keys()];
 const localDeck = process.argv[3] ?? deckNames[0]!;
 if (local && !byName.has(localDeck)) fail(`There is no deck "${localDeck}". Choose from: ${deckNames.join(', ')}`);
 const known = prepare(file);
+const read =
+  (await loadReader(new URL('../data/model/', import.meta.url))) ??
+  fail('The network that reads handwriting is missing. Run: npm run get-model');
 const variants = prepareVariants(load<VariantsFile>('variants.json', 'See "Variants" in README.md.'));
 
 const env = {
@@ -55,7 +59,9 @@ const bot = local ? null : new Bot(deckNames);
 const server = startWeb({
   site: fileURLToPath(new URL('../dist', import.meta.url)),
   questions: (deck) => byName.get(deck)!,
-  grade: (boxes, { answers, mistake }) => grade(boxes.map((box) => box.map(toLine)), answers, known, { mistake, variants }),
+  read: (boxes) => read(boxes.map((box) => box.map(toLine))),
+  grade: (boxes, readings, { answers, mistake }) =>
+    grade(boxes.map((box) => box.map(toLine)), readings, answers, known, { mistake, variants }),
   strokes: (kanji) => file.kanji[kanji] ?? [],
   settings: (channelId) => bot?.settings(channelId) ?? { ...DEFAULTS, deck: localDeck },
   identify: (code, instanceId) => identify(env, code, instanceId),

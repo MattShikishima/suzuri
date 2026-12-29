@@ -70,13 +70,13 @@ test('gives 10 more seconds for each kanji after the first', () => {
 
 test('allows retries, and shortens the time after the first right answer', () => {
   game.start();
-  assert.equal(game.submit('a', 1, WRONG)!.answer, null);
-  assert.equal(game.submit('a', 1, RIGHT)!.answer, '匕首');
-  assert.equal(game.submit('a', 1, RIGHT), null, 'no second point');
+  assert.equal(game.submit('a', 1, WRONG, [])!.answer, null);
+  assert.equal(game.submit('a', 1, RIGHT, [])!.answer, '匕首');
+  assert.equal(game.submit('a', 1, RIGHT, []), null, 'no second point');
   assert.equal(score('a'), 1);
   assert.equal(game.view().remaining, AFTER_FIRST);
   mock.timers.tick(AFTER_FIRST - 1);
-  assert.ok(game.submit('b', 1, RIGHT), 'others can still answer');
+  assert.ok(game.submit('b', 1, RIGHT, []), 'others can still answer');
   assert.equal(score('b'), 1);
   assert.equal(game.view().phase, 'reveal', 'everyone is done');
 });
@@ -84,7 +84,7 @@ test('allows retries, and shortens the time after the first right answer', () =>
 test('does not lengthen the time for a late first answer', () => {
   game.start();
   mock.timers.tick(35_000);
-  game.submit('a', 1, RIGHT);
+  game.submit('a', 1, RIGHT, []);
   assert.equal(game.view().remaining, 5_000);
 });
 
@@ -96,18 +96,18 @@ test('moves on when everyone is ready, and ignores answers to old questions', ()
   assert.equal(game.view().phase, 'reveal');
   game.ready('b', 1);
   assert.equal(game.view().number, 2);
-  assert.equal(game.submit('a', 1, RIGHT), null);
+  assert.equal(game.submit('a', 1, RIGHT, []), null);
   game.giveUp('a', 1);
   assert.equal(game.view().players[0]!.status, 'writing');
 });
 
 test("shows everyone's last attempt, but only once the question is over", () => {
   game.start();
-  game.submit('b', 1, WRONG);
-  game.submit('b', 1, [[[0, 0, 0.5, 0.5]]]);
+  game.submit('b', 1, WRONG, []);
+  game.submit('b', 1, [[[0, 0, 0.5, 0.5]]], []);
   assert.equal(game.writing, null);
   assert.equal(revealed.length, 0);
-  game.submit('a', 1, RIGHT_LINE);
+  game.submit('a', 1, RIGHT_LINE, []);
   game.giveUp('b', 1);
   const expected = [
     { id: 'b', boxes: [[[0, 0, 0.5, 0.5]]] },
@@ -126,7 +126,7 @@ test("shows everyone's last attempt, but only once the question is over", () => 
 test('ends at the winning score and reports it once', () => {
   game.start();
   for (const number of [1, 2]) {
-    game.submit('b', number, RIGHT);
+    game.submit('b', number, RIGHT, []);
     game.giveUp('a', number);
     mock.timers.tick(REVEAL);
   }
@@ -199,7 +199,7 @@ test('ends when nobody is trying', () => {
 
 test('does not wait for someone who left, and keeps their score', () => {
   game.start();
-  game.submit('b', 1, RIGHT);
+  game.submit('b', 1, RIGHT, []);
   game.leave('a');
   assert.equal(game.view().phase, 'reveal');
   game.leave('b');
@@ -211,7 +211,7 @@ test('does not wait for someone who left, and keeps their score', () => {
 
 test('closes after everyone has gone', () => {
   game.start();
-  game.submit('a', 1, RIGHT);
+  game.submit('a', 1, RIGHT, []);
   game.giveUp('b', 1);
   game.leave('a');
   game.leave('b');
@@ -225,8 +225,8 @@ test('counts the open question when a quiz is ended early, if anyone tried it', 
   game.end();
   assert.equal(summaries.length, 0, 'nothing to report');
   game.start();
-  assert.equal(game.submit('a', 1, RIGHT), null, 'an answer to the first quiz');
-  game.submit('a', 2, RIGHT);
+  assert.equal(game.submit('a', 1, RIGHT, []), null, 'an answer to the first quiz');
+  game.submit('a', 2, RIGHT, []);
   game.end();
   assert.deepEqual(summaries[0]!.standings.map((s) => [s.id, s.score]), [['a', 1], ['b', 0]]);
   assert.deepEqual(summaries[0]!.questions.map((q) => q.solvedBy), [['a']]);
@@ -235,7 +235,7 @@ test('counts the open question when a quiz is ended early, if anyone tried it', 
 test('keeps the final scores of someone who leaves, until the next game', () => {
   game.start();
   for (const number of [1, 2]) {
-    game.submit('b', number, RIGHT);
+    game.submit('b', number, RIGHT, []);
     game.giveUp('a', number);
     mock.timers.tick(REVEAL);
   }

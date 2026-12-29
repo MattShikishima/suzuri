@@ -1,25 +1,24 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { grade } from '../server/grade.ts';
 import type { Line } from '../server/recognise.ts';
-import { known, model, untidy, variants } from './helpers.ts';
+import { gradeBoxes, model, untidy, variants } from './helpers.ts';
 
-test('ignores stroke order, direction and joined strokes', () => {
+test('ignores stroke order, direction and joined strokes', async () => {
   const strokes = untidy('遅', 7, 2);
-  assert.ok(grade([[...strokes].reverse()], ['遅'], known).answer, 'reversed order');
-  assert.ok(grade([strokes.map((line) => [...line].reverse())], ['遅'], known).answer, 'backwards');
+  assert.ok((await gradeBoxes([[...strokes].reverse()], ['遅'])).answer, 'reversed order');
+  assert.ok((await gradeBoxes([strokes.map((line) => [...line].reverse())], ['遅'])).answer, 'backwards');
   const joined = [[...strokes[0]!, ...strokes[1]!], ...strokes.slice(2)];
-  assert.ok(grade([joined], ['遅'], known).answer, 'joined');
+  assert.ok((await gradeBoxes([joined], ['遅'])).answer, 'joined');
 });
 
-test('rejects blanks, dots and scribbles', () => {
+test('rejects blanks, dots and scribbles', async () => {
   const zigzag = Array.from({ length: 30 }, (_, i): [number, number] => [i % 2 ? 90 : 10, 10 + i * 3]);
   const circle = Array.from({ length: 30 }, (_, i): [number, number] => [
     50 + 40 * Math.cos(i / 4.6),
     50 + 40 * Math.sin(i / 4.6),
   ]);
   for (const lines of [[], [[[50, 50]]], [zigzag], [circle]] as Line[][]) {
-    assert.ok(!grade([lines], ['遅'], known).answer);
+    assert.ok(!(await gradeBoxes([lines], ['遅'])).answer);
   }
 });
 
@@ -56,28 +55,62 @@ const handwriting: Record<string, Line[]> = {
     [[525, 432], [560, 430], [588, 455], [560, 500], [520, 540], [480, 570], [455, 572]],
     [[525, 460], [545, 500], [560, 550], [590, 580], [640, 595], [680, 600]],
   ],
+  // These four were once refused as 去午 and 交毛.
+  去: [
+    [[350, 484], [420, 455], [500, 430], [600, 421]],
+    [[501, 352], [505, 420], [501, 510]],
+    [[226, 644], [330, 600], [440, 548], [560, 508], [650, 485], [715, 478], [728, 490]],
+    [[515, 530], [440, 665], [370, 770], [335, 830], [340, 862], [400, 840], [470, 805], [540, 784]],
+    [[542, 729], [590, 790], [629, 855]],
+  ],
+  年: [
+    [[1299, 268], [1298, 330], [1280, 400], [1255, 455], [1229, 490]],
+    [[1322, 389], [1420, 366], [1500, 350], [1584, 330]],
+    [[1336, 510], [1400, 482], [1460, 462], [1527, 447]],
+    [[1345, 518], [1340, 590], [1335, 640]],
+    [[1165, 716], [1280, 675], [1430, 635], [1560, 610], [1672, 604]],
+    [[1443, 385], [1440, 500], [1430, 700], [1426, 900], [1424, 983]],
+  ],
+  交: [
+    [[408, 289], [440, 335], [485, 357]],
+    [[214, 489], [350, 437], [470, 390], [575, 353]],
+    [[366, 506], [350, 565], [315, 630], [280, 675], [238, 710]],
+    [[569, 473], [615, 510], [665, 570], [705, 597], [740, 602], [770, 592]],
+    [[580, 588], [520, 705], [460, 810], [390, 895], [345, 935], [322, 945], [307, 925]],
+    [[341, 768], [375, 768], [430, 803], [500, 865], [570, 915], [640, 950], [700, 962], [750, 957], [802, 944]],
+  ],
+  尾: [
+    [[1300, 465], [1370, 425], [1450, 385], [1530, 362], [1570, 375], [1560, 420], [1530, 462], [1480, 485]],
+    [[1318, 533], [1400, 512], [1465, 492]],
+    [[1287, 482], [1296, 530], [1285, 600], [1250, 690], [1190, 760], [1130, 800], [1080, 817]],
+    [[1427, 597], [1370, 635], [1310, 665], [1240, 695]],
+    [[1437, 684], [1340, 715], [1285, 735], [1245, 760]],
+    [[1160, 852], [1290, 813], [1400, 785], [1480, 762]],
+    [[1353, 665], [1335, 770], [1318, 880], [1310, 950], [1330, 970], [1450, 968], [1580, 950], [1670, 915], [1703, 870],
+      [1705, 820], [1690, 790]],
+  ],
 };
 
-test('recognises real handwriting', () => {
+test('recognises real handwriting', async () => {
   for (const [kanji, lines] of Object.entries(handwriting)) {
-    const result = grade([lines], [kanji], known);
+    const result = await gradeBoxes([lines], [kanji]);
     assert.ok(result.answer, `${kanji} looked like ${result.readAs}`);
-    assert.ok(!grade([lines], ['遅'], known).answer, `${kanji} was accepted as 遅`);
+    assert.ok(!(await gradeBoxes([lines], ['遅'])).answer, `${kanji} was accepted as 遅`);
   }
 });
 
-test('grades whole words and alternative answers', () => {
+test('grades whole words and alternative answers', async () => {
   const write = (word: string) => [...word].map((kanji, i) => untidy(kanji, i + 3, 3));
   const answers = ['犢鼻褌', '褌'];
-  assert.equal(grade(write('犢鼻褌'), answers, known).answer, '犢鼻褌');
-  assert.equal(grade(write('褌'), answers, known).answer, '褌', 'shorter alternative');
-  assert.equal(grade(write('鼻褌'), answers, known).answer, null, 'wrong length');
-  assert.deepEqual(grade(write('匕育'), ['匕首'], known), { answer: null, readAs: '匕育' });
+  assert.equal((await gradeBoxes(write('犢鼻褌'), answers)).answer, '犢鼻褌');
+  assert.equal((await gradeBoxes(write('褌'), answers)).answer, '褌', 'shorter alternative');
+  assert.equal((await gradeBoxes(write('鼻褌'), answers)).answer, null, 'wrong length');
+  assert.deepEqual(await gradeBoxes(write('匕育'), ['匕首']), { answer: null, readAs: '匕育' });
   // Kanji from two different answers do not make a third.
-  assert.equal(grade(write('贔負'), ['贔屓', '最負'], known).answer, null);
+  assert.equal((await gradeBoxes(write('贔負'), ['贔屓', '最負'])).answer, null);
 });
 
-test('accepts 々 for a repeated kanji', () => {
+test('accepts 々 for a repeated kanji', async () => {
   // Traced from a screenshot of real writing.
   const 抑: Line[] = [
     [[92, 330], [140, 315], [185, 303]],
@@ -93,25 +126,25 @@ test('accepts 々 for a repeated kanji', () => {
     [[705, 312], [840, 268], [855, 285], [820, 345], [770, 388]],
     [[705, 390], [760, 400], [808, 446]],
   ];
-  assert.deepEqual(grade([抑, 々], ['抑抑'], known), { answer: '抑抑', readAs: '抑々' });
-  assert.equal(grade([抑, 抑], ['抑抑'], known).answer, '抑抑');
-  assert.equal(grade([抑, 々], ['抑揚'], known).answer, null, 'not a repeat');
-  assert.equal(grade([々, 抑], ['抑抑'], known).answer, null, 'nothing before it to repeat');
-  assert.equal(grade([model('舞'), 々, model('螺')], ['舞舞螺'], known).answer, '舞舞螺');
+  assert.deepEqual(await gradeBoxes([抑, 々], ['抑抑']), { answer: '抑抑', readAs: '抑々' });
+  assert.equal((await gradeBoxes([抑, 抑], ['抑抑'])).answer, '抑抑');
+  assert.equal((await gradeBoxes([抑, 々], ['抑揚'])).answer, null, 'not a repeat');
+  assert.equal((await gradeBoxes([々, 抑], ['抑抑'])).answer, null, 'nothing before it to repeat');
+  assert.equal((await gradeBoxes([model('舞'), 々, model('螺')], ['舞舞螺'])).answer, '舞舞螺');
 });
 
-test('does not take a 新字体 for the 旧字体', () => {
+test('does not take a 新字体 for the 旧字体', async () => {
   // Untidy examples close enough to pass if the 新字体 were not ruled out. Several
   // of these 旧字体 look the same as the 新字体 in some fonts, so they are escaped.
   for (const [modern, old, seed] of [['欄', '\uf91d', 2], ['勤', '\ufa34', 4], ['響', '\ufa69', 1]] as const) {
     const lines = untidy(modern, seed, 4);
-    assert.equal(grade([lines], [old], known).answer, old, `${modern} is a close call`);
-    assert.equal(grade([lines], [old], known, { mistake: modern }).answer, null, `${modern} written`);
-    assert.equal(grade([untidy(old, seed, 2)], [old], known, { mistake: modern }).answer, old, `${old} written`);
+    assert.equal((await gradeBoxes([lines], [old])).answer, old, `${modern} is a close call`);
+    assert.equal((await gradeBoxes([lines], [old], { mistake: modern })).answer, null, `${modern} written`);
+    assert.equal((await gradeBoxes([untidy(old, seed, 2)], [old], { mistake: modern })).answer, old, `${old} written`);
   }
 });
 
-test('accepts 旧字体 and 異体字 for the usual form, and the other way round', () => {
+test('accepts 旧字体 and 異体字 for the usual form, and the other way round', async () => {
   const write = (word: string) => [...word].map((kanji, i) => untidy(kanji, i + 5, 3));
   for (const [answer, written] of [
     ['国学', '國學'],
@@ -130,24 +163,44 @@ test('accepts 旧字体 and 異体字 for the usual form, and the other way roun
     ['崖', '崕'],
     ['雄弁', '雄辯'],
   ] as const) {
-    assert.equal(grade(write(written), [answer], known, { variants }).answer, answer, `${written} for ${answer}`);
+    assert.equal((await gradeBoxes(write(written), [answer], { variants })).answer, answer, `${written} for ${answer}`);
   }
-  assert.equal(grade(write('國'), ['国'], known).answer, null, 'only because of the variants');
+  assert.equal((await gradeBoxes(write('國'), ['国'])).answer, null, 'only because of the variants');
   // Different kanji today, though KANJIDIC2 links some of them.
   for (const [answer, written] of [['阪', '坂'], ['瓣', '辯'], ['針', '鍼'], ['弦', '絃'], ['着', '著']] as const) {
-    assert.equal(grade(write(written), [answer], known, { variants }).answer, null, `${written} for ${answer}`);
+    assert.equal((await gradeBoxes(write(written), [answer], { variants })).answer, null, `${written} for ${answer}`);
   }
 });
 
-test('still asks for the exact form where that is the point', () => {
+test('still asks for the exact form where that is the point', async () => {
   for (const written of ['亜', '亞']) {
-    const result = grade([untidy(written, 3, 3)], ['亞'], known, { mistake: '亜', variants });
+    const result = await gradeBoxes([untidy(written, 3, 3)], ['亞'], { mistake: '亜', variants });
     assert.equal(result.answer, written === '亞' ? '亞' : null, written);
   }
 });
 
-test('accepts a perfect copy', () => {
+test('reads kanji the network does not know', async () => {
+  // It takes 簞 for 篳 and 搔 for 掻, whatever the writing is like.
+  for (const kanji of '簞搔頰鷗囊') {
+    assert.equal((await gradeBoxes([untidy(kanji, 3, 3)], [kanji])).answer, kanji);
+  }
+  for (const [answer, written] of [['簞', '篳'], ['搔', '播'], ['囊', '嚢']] as const) {
+    assert.equal((await gradeBoxes([untidy(written, 3, 2)], [answer])).answer, null, `${written} for ${answer}`);
+  }
+});
+
+test('never refuses a kanji by naming it', async () => {
+  for (const kanji of '前遅鬱簞') {
+    const all = model(kanji);
+    for (let left = 1; left <= all.length; left++) {
+      const { answer, readAs } = await gradeBoxes([all.slice(0, left)], [kanji]);
+      assert.equal(readAs === kanji, answer === kanji, `${kanji} with ${left} strokes, read as ${readAs}`);
+    }
+  }
+});
+
+test('accepts a perfect copy', async () => {
   for (const kanji of '褌仗住厭嚼遅一') {
-    assert.equal(grade([model(kanji)], [kanji], known).answer, kanji);
+    assert.equal((await gradeBoxes([model(kanji)], [kanji])).answer, kanji);
   }
 });

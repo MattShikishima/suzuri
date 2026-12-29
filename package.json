@@ -6,6 +6,9 @@
   "scripts": {
     "dev": "vite build && node server/index.ts --local",
     "typecheck": "tsc --noEmit",
+    "get-model": "node scripts/get-model.ts",
+    "benchmark": "node scripts/benchmark.ts",
+    "samples": "vite build && node scripts/collect-samples.ts",
     "build-kanji": "node scripts/build-kanji.ts",
     "build-variants": "node scripts/build-variants.ts",
     "test": "node --test test/*.test.ts",
@@ -16,6 +19,7 @@
   "dependencies": {
     "@discord/embedded-app-sdk": "^2.5.0",
     "discord.js": "^14.29.0",
+    "onnxruntime-web": "^1.31.1",
     "ws": "^8.23.4"
   },
   "devDependencies": {

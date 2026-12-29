@@ -10,6 +10,7 @@ import {
 import { compact } from './compact.ts';
 import type { Grade } from './grade.ts';
 import { shuffled, type Deck, type Question } from './questions.ts';
+import type { Reading } from './reader.ts';
 
 /** Time left for everyone else once somebody has the answer. */
 export const AFTER_FIRST = 15_000;
@@ -31,7 +32,7 @@ export interface GameOptions {
   questions: (deck: string) => Deck['questions'];
   /** Looked up when a game starts, so /kakitori can change them in between. */
   settings: () => Settings;
-  grade: (boxes: FlatStroke[][], question: Question) => Grade;
+  grade: (boxes: FlatStroke[][], readings: Reading[], question: Question) => Grade;
   strokes: (kanji: string) => FlatStroke[];
   onChange: () => void;
   /** A question ended. Called just before onChange. */
@@ -138,12 +139,12 @@ export class Game {
   }
 
   /** Returns null if the answer came too late or the player is already done. */
-  submit(id: string, number: number, boxes: FlatStroke[][]): Grade | null {
+  submit(id: string, number: number, boxes: FlatStroke[][], readings: Reading[]): Grade | null {
     const player = this.#writer(id, number);
     if (!player) return null;
     this.#tried = true;
     this.#writing.set(id, compact(boxes));
-    const grade = this.#options.grade(boxes, this.#question!);
+    const grade = this.#options.grade(boxes, readings, this.#question!);
     if (grade.answer) {
       const first = ![...this.#players.values()].some((other) => other.status === 'correct');
       player.status = 'correct';

@@ -28,7 +28,9 @@ the 旧字体 deck, where writing that is closer to the 新字体 is wrong.
 - `client/`: the canvas page (Vite).
 - `server/`: one program that serves the page, runs the games and is the bot.
   - `game.ts`: rules, timers and scores. `discord.ts`: bot and login.
-  - `web.ts`: page and connections. `grade.ts`, `recognise.ts`: grading.
+  - `web.ts`: page and connections.
+  - `grade.ts`: which answers count. It asks a neural network (`reader.ts`, which
+    sees the pictures from `raster.ts`) and compares shapes (`recognise.ts`).
   - `compact.ts`: shrinks writing before players see each other's.
 - `shared/protocol.ts`: messages between the two.
 - `scripts/`: import questions and stroke data into `data/`.
@@ -40,9 +42,11 @@ the 旧字体 deck, where writing that is closer to the 新字体 is wrong.
 No questions are included. They come from Anki decks, or you can write a file in
 `data/decks` yourself, laid out like `Deck` in `server/questions.ts`.
 
-With Anki running and AnkiConnect installed:
+With Anki running and AnkiConnect installed (`get-model` downloads the network that
+reads handwriting, 2 MB, and is only needed once):
 
     npm install
+    npm run get-model
     npm run import-anki -- "特殊::漢字 Writing::Level 準1-1::B. 漢字逞筆::1 故事成語・諺"
 
 You can name several decks at once. Each becomes a file in `data/decks`, and a
@@ -124,6 +128,25 @@ sources:
   [KANJIDIC2](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project), the property
   of the [Electronic Dictionary Research and Development Group](https://www.edrdg.org),
   under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
+Neither the network nor the recordings for the benchmark are part of this project.
+`npm run get-model` downloads the network:
+
+- Character recognition powered by machine learning from CaptainDario (DaAppLab):
+  [DaKanji v2.0](https://github.com/dariyooo/DaKanji-Single-Kanji-Recognition), MIT,
+  trained on the [ETL Character Database](http://etlcdb.db.aist.go.jp) and KanjiVG.
+  ETL's terms may only allow non-commercial use, so ask before charging money.
+
+## Handwriting recognition
+
+An answer counts if the network finds it about as likely as its best guess, and its
+shape is not much further from the writing than the best guess's shape. The network
+doesn't know 々 and a few hundred rare kanji. For those, only the shape decides.
+
+`npm run benchmark` measures this with real handwriting, from the
+[Tegaki project](https://github.com/tegaki/tegaki) and from you. Run it before and
+after changing the grading. To add your own writing, run `npm run samples` and copy
+the kanji it shows. They are saved in `data/samples`, which git ignores.
 
 ## Stroke data
 

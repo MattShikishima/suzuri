@@ -17,6 +17,7 @@ async function start(t: TestContext, options: Partial<WebOptions> = {}): Promise
     site,
     questions: () => [{ before: '', reading: 'アイクチ', after: 'に鍔', answers: ['匕首'], meaning: '意味' }],
     settings: () => ({ deck: '諺', points: 5, seconds: 60 }),
+    read: async () => [],
     grade: () => ({ answer: null, readAs: '？' }),
     strokes: () => [],
     identify: async (code) => {
@@ -155,6 +156,36 @@ test('runs a game, hides the answer, and survives nonsense', async (t) => {
   const back = await again.wait('game', (message) => message.game.players[0]!.connected);
   assert.equal(back.game.phase, 'question');
   assert.equal(back.game.players.length, 1);
+});
+
+test('counts an answer that is followed at once by giving up', async (t) => {
+  const port = await start(t, {
+    read: () => new Promise((resolve) => setTimeout(resolve, 20, [])),
+    grade: () => ({ answer: '匕首', readAs: '匕首' }),
+  });
+  const player = await connect(t, port);
+  player.send({ type: 'join', code: 'good', instanceId: 'i' });
+  player.send({ type: 'start' });
+  await player.wait('game', (message) => message.game.phase === 'question');
+  player.send({ type: 'submit', number: 1, boxes: [[[0.1, 0.2, 0.3, 0.4]]] });
+  player.send({ type: 'give up', number: 1 });
+  const { game } = await player.wait('game', (message) => message.game.phase === 'reveal');
+  assert.equal(game.players[0]!.score, 1);
+});
+
+test('lets a player go on after the network fails', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  let broken = true;
+  const port = await start(t, { read: async () => (broken ? Promise.reject(new Error('no memory')) : []) });
+  const player = await connect(t, port);
+  player.send({ type: 'join', code: 'good', instanceId: 'i' });
+  await player.wait('welcome');
+  player.send({ type: 'start' });
+  player.send({ type: 'submit', number: 1, boxes: [[[0.1, 0.2, 0.3, 0.4]]] });
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  broken = false;
+  player.send({ type: 'submit', number: 1, boxes: [[[0.1, 0.2, 0.3, 0.4]]] });
+  await player.wait('graded');
 });
 
 test('refuses malformed drawings', () => {

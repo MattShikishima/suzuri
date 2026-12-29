@@ -13,7 +13,7 @@ import type { Summary } from '../../server/game.ts';
 import { grade, toLine, type KanjiFile } from '../../server/grade.ts';
 import type { Question } from '../../server/questions.ts';
 import { startWeb } from '../../server/web.ts';
-import { known, variants } from '../helpers.ts';
+import { known, readBoxes, variants } from '../helpers.ts';
 
 const CHROME = process.env.CHROME ?? '/usr/bin/google-chrome-stable';
 const APP = '123456789012345678';
@@ -185,8 +185,9 @@ export async function startQuiz(t: TestContext, { deck = DECK, points = 2, disco
     site,
     questions: () => deck,
     settings: () => ({ deck: '試し', points, seconds: 30 }),
-    grade: (boxes, { answers, mistake }) =>
-      grade(boxes.map((box) => box.map(toLine)), answers, known, { mistake, variants }),
+    read: (boxes) => readBoxes(boxes.map((box) => box.map(toLine))),
+    grade: (boxes, readings, { answers, mistake }) =>
+      grade(boxes.map((box) => box.map(toLine)), readings, answers, known, { mistake, variants }),
     strokes: (character) => kanji[character] ?? [],
     identify: async (code) => ({ id: code, name: code, room: 'i', channelId: 'c' }),
     allowGuests: !discord,

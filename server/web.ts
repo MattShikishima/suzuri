@@ -3,9 +3,10 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { extname, join } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
-import type { ToClient, ToServer } from '../shared/protocol.ts';
+import type { FlatStroke, ToClient, ToServer } from '../shared/protocol.ts';
 import { Game, type GameOptions, type Summary } from './game.ts';
 import { readMessage } from './messages.ts';
+import type { Reading } from './reader.ts';
 
 export interface Identity {
   id: string;
@@ -19,6 +20,8 @@ export interface WebOptions extends Pick<GameOptions, 'questions' | 'grade' | 's
   /** The folder with the built page. */
   site: string;
   settings: (channelId: string | null) => ReturnType<GameOptions['settings']>;
+  /** Have the network look at each box. */
+  read: (boxes: FlatStroke[][]) => Promise<Reading[]>;
   /** Check a player's Discord login. Throws if it isn't valid. */
   identify: (code: string, instanceId: string) => Promise<Identity>;
   /** Let anyone in without Discord. Only for testing on your own machine. */
@@ -30,8 +33,8 @@ interface Room {
   game: Game;
   /** Every open connection, and whose it is. */
   sockets: Map<WebSocket, string>;
-  /** When each player's last answer had been graded. */
-  graded: Map<string, number>;
+  /** When each player may submit again. */
+  freeAt: Map<string, number>;
 }
 
 const TYPES: Record<string, string> = {
@@ -88,7 +91,7 @@ export function startWeb(options: WebOptions): Server {
         for (const [session, identity] of sessions) if (identity.room === key) sessions.delete(session);
       },
     });
-    const room: Room = { game, sockets, graded: new Map() };
+    const room: Room = { game, sockets, freeAt: new Map() };
     rooms.set(key, room);
     return room;
   }
@@ -139,10 +142,17 @@ export function startWeb(options: WebOptions): Server {
         else if (message.type === 'ready') room.game.ready(id, message.number);
         else if (message.type === 'submit') {
           // Grading takes a moment, so one player can't hog the server.
-          if (Date.now() - (room.graded.get(id) ?? 0) < SUBMIT_GAP) return;
-          const grade = room.game.submit(id, message.number, message.boxes);
-          room.graded.set(id, Date.now());
-          if (grade) send(socket, { type: 'graded', number: message.number, ...grade });
+          if (Date.now() < (room.freeAt.get(id) ?? 0)) return;
+          room.freeAt.set(id, Infinity);
+          try {
+            // The network runs on this thread, so no timer can end the question
+            // meanwhile. If it ever moves elsewhere, note first when answers came.
+            const readings = await options.read(message.boxes);
+            const grade = room.game.submit(id, message.number, message.boxes, readings);
+            if (grade) send(socket, { type: 'graded', number: message.number, ...grade });
+          } finally {
+            room.freeAt.set(id, Date.now() + SUBMIT_GAP);
+          }
         }
         return;
       }

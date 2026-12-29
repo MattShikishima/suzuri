@@ -1,10 +1,25 @@
 import { readFileSync } from 'node:fs';
-import { prepare, prepareVariants, type KanjiFile } from '../server/grade.ts';
+import { grade, prepare, prepareVariants, type Grade, type KanjiFile } from '../server/grade.ts';
+import { loadReader } from '../server/reader.ts';
+import type { Line } from '../server/recognise.ts';
 
 const read = (name: string) => JSON.parse(readFileSync(new URL(`../data/${name}`, import.meta.url), 'utf8'));
 const file: KanjiFile = read('kanji.json');
 export const known = prepare(file);
 export const variants = prepareVariants(read('variants.json'));
+
+const reader = await loadReader(new URL('../data/model/', import.meta.url));
+if (!reader) throw new Error('The network that reads handwriting is missing. Run: npm run get-model');
+export const readBoxes = reader;
+
+/** Have the network read the boxes, then grade them. */
+export async function gradeBoxes(
+  boxes: readonly (readonly Line[])[],
+  answers: readonly string[],
+  options: Parameters<typeof grade>[4] = {},
+): Promise<Grade> {
+  return grade(boxes, await readBoxes(boxes), answers, known, options);
+}
 
 export function model(kanji: string): [number, number][][] {
   return file.kanji[kanji]!.map((flat) =>
