@@ -61,7 +61,9 @@ test('a hint guides only the player who asked, and the scores mention it', async
   const sent = aki.received.filter((message) => message.type === 'hint');
   assert.deepEqual(sent.map(({ boxes }) => boxes.map((strokes) => strokes.length)), [[1, 5, 3], [2, 10, 5]]);
 
-  await aki.write('一二三');
+  await aki.write('三輪車');
+  // Ink on top of every stroke of the guide.
+  await seeGuide(aki, [0, 0, 0]);
   await aki.click('#undo');
   await aki.click('.box:nth-child(2) .erase');
   await aki.click('#clear');
