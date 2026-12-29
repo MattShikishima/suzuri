@@ -3,7 +3,7 @@ export interface Question {
   /** The part to write in kanji: its reading, or ◯◯ if there are choices. */
   reading: string;
   after: string;
-  /** Readings to choose from, sometimes with a hint on a second line. */
+  /** Readings to choose from, sometimes with a hint on a second line, or a note that rules out other words. */
   choices?: string;
   /** The deck's answer first, then any alternatives. */
   answers: string[];
@@ -15,7 +15,7 @@ export interface Question {
 /** One file in data/decks. */
 export interface Deck {
   name: string;
-  /** The Anki deck it came from, which decides its place in /kakitori. */
+  /** The (first) Anki deck it came from, which decides its place in /kakitori. */
   source: string;
   /** A list holds different ways to ask the same thing. One is picked each time. */
   questions: (Question | Question[])[];

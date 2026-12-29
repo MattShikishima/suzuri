@@ -60,6 +60,10 @@ it first:
 
     npm run import-anki -- "四字熟語 1級=特殊::四字 Writing::7. Level 1"
 
+Several Anki decks can go into one, with ` + ` between them:
+
+    npm run import-anki -- "書き取り 9〜8級=特殊::漢字 Writing::Level 10-4::1. Level 9 + 特殊::漢字 Writing::Level 10-4::2. Level 8"
+
 This only reads from Anki, and skips notes whose kanji have no stroke data. It
 understands these notes:
 
@@ -70,10 +74,14 @@ understands these notes:
 | 対類 | 問題, Hint (⇔ or ≒) and the readings in 語群 | Kanji | glos2, glos1 |
 | 四字熟語 | FirstHalf or SecondHalf, with ChoicesHideBack or ChoicesHideFront | The other half, and the same half of Variants read the same way | Meaning, Variants, Source, KankenLevel, Synonyms |
 | 旧字体 | Shinjitai | Kanji | add. Remarks |
+| 書き取り | SentenceFront, with the word underlined in kana, and Disambiguation | The kanji underlined in SentenceBack | Kanji, Kana, Meaning |
 
 For 四字熟語, the half to write is picked at random each time. 旧字体 that differ from
 the 新字体 by about one stroke are left out; the list is `TOO_SIMILAR` in
 `scripts/parse-note.ts`.
+
+For 書き取り, only the kanji are asked for, and the okurigana stay in the sentence.
+Words with kana between their kanji, such as 繰り返す, are left out.
 
 `data/decks` is in `.gitignore` because the meanings quote dictionaries. Players
 only receive a question's answer and meaning once it is over.

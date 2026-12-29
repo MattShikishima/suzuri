@@ -1,6 +1,6 @@
 // Turns Anki decks into questions. Anki must be running with AnkiConnect.
 // This only reads from Anki.
-// Usage: npm run import-anki -- "Anki deck" "name to show=another Anki deck" …
+// Usage: npm run import-anki -- "Anki deck" "name to show=another Anki deck + a third" …
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { KanjiFile } from '../server/grade.ts';
 import type { Deck, Question } from '../server/questions.ts';
@@ -8,7 +8,7 @@ import { parseNote } from './parse-note.ts';
 
 const requests = process.argv.slice(2);
 if (!requests.length) {
-  console.error('Usage: npm run import-anki -- "Anki deck" "name to show=another Anki deck" …');
+  console.error('Usage: npm run import-anki -- "Anki deck" "name to show=another Anki deck + a third" …');
   process.exit(1);
 }
 
@@ -33,10 +33,14 @@ const { kanji } = JSON.parse(
 mkdirSync(new URL('decks/', dataFolder), { recursive: true });
 
 for (const request of requests) {
-  const [, shownName, ankiDeck] = /^(?:([^=]+)=)?(.+)$/.exec(request) as unknown as [string, string | undefined, string];
-  const ids = await anki<number[]>('findNotes', { query: `"deck:${ankiDeck}"` });
-  if (!ids.length) throw new Error(`No notes found in "${ankiDeck}"`);
-  const notes = await anki<Note[]>('notesInfo', { notes: ids });
+  const [, shownName, ankiDecks] = /^(?:([^=]+)=)?(.+)$/.exec(request) as unknown as [string, string | undefined, string];
+  const sources = ankiDecks.split(' + ');
+  const notes: Note[] = [];
+  for (const source of sources) {
+    const ids = await anki<number[]>('findNotes', { query: `"deck:${source}"` });
+    if (!ids.length) throw new Error(`No notes found in "${source}"`);
+    notes.push(...(await anki<Note[]>('notesInfo', { notes: ids })));
+  }
 
   const questions: Deck['questions'] = [];
   const unreadable: string[] = [];
@@ -46,7 +50,7 @@ for (const request of requests) {
     const field = (name: string) => note.fields[name]?.value ?? '';
     const parsed = parseNote(field);
     if (!parsed) {
-      unreadable.push(field('問題') || field('Sentence') || field('Shinjitai') || '(no question field)');
+      unreadable.push(field('問題') || field('Sentence') || field('SentenceFront') || field('Shinjitai') || '(no question field)');
       continue;
     }
     const all = [parsed].flat();
@@ -61,8 +65,8 @@ for (const request of requests) {
   }
 
   // "特殊::…::1 故事成語・諺" becomes "故事成語・諺".
-  const name = shownName ?? ankiDeck.split('::').at(-1)!.replace(/^[0-9A-Z]+\.?\s+/, '');
-  const deck: Deck = { name, source: ankiDeck, questions };
+  const name = shownName ?? sources[0]!.split('::').at(-1)!.replace(/^[0-9A-Z]+\.?\s+/, '');
+  const deck: Deck = { name, source: sources[0]!, questions };
   const file = `decks/${encodeURIComponent(name.replaceAll('/', '／'))}.json`;
   writeFileSync(new URL(file, dataFolder), JSON.stringify(deck));
 

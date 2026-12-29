@@ -32,7 +32,7 @@ const isUsual = (deck: Deck) => Number(deck.name === USUAL_DECK);
 const decks = deckFiles
   .map((name) => load<Deck>(`decks/${encodeURIComponent(name)}`, ''))
   .filter((deck) => deck.questions.length)
-  .sort((a, b) => isUsual(b) - isUsual(a) || a.source.localeCompare(b.source, 'ja', { numeric: true }));
+  .sort((a, b) => isUsual(b) - isUsual(a) || a.source.localeCompare(b.source, 'ja'));
 if (!decks.length) fail('There are no questions in data/decks. See "Import questions" in README.md.');
 const byName = new Map(decks.map((deck) => [deck.name, deck.questions]));
 const deckNames = [...byName.keys()];

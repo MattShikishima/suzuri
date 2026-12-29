@@ -104,6 +104,48 @@ test('reads a 旧字体 note', () => {
   assert.deepEqual(parseAll({ Shinjitai: '欄', Kanji: '\uf91d' }), [], 'only a stroke apart');
 });
 
+const writing = {
+  Kanji: '調べる',
+  Kana: 'しらべる',
+  SentenceFront: '<div>意味を&nbsp;</div><div>辞書で<u>しらべましょう</u>。</div>',
+  SentenceBack: '<div>意味を&nbsp;</div><div>辞書で<u>調べましょう</u>。</div>',
+  Meaning: 'to examine&nbsp;<br>one&#x27;s work',
+};
+
+test('asks for the kanji of an underlined word', () => {
+  assert.deepEqual(parse(writing), {
+    before: '意味を\u3000辞書で',
+    reading: 'しら',
+    after: 'べましょう。',
+    answers: ['調'],
+    meaning: "調べる（しらべる）\nto examine\none's work",
+  });
+  const polite = { Kanji: 'お世話', Kana: 'おせわ', SentenceFront: '<u>おせわ</u>になる', SentenceBack: '<u>お世話</u>になる' };
+  assert.deepEqual([parse(polite)!.before, parse(polite)!.reading, parse(polite)!.answers], ['お', 'せわ', ['世話']]);
+});
+
+test('uses the dictionary form when the back has no underline', () => {
+  const question = parse({ ...writing, SentenceFront: 'よく<u>しらべて</u>', SentenceBack: 'よく調べて' })!;
+  assert.deepEqual([question.before, question.reading, question.after], ['よく', 'しら', 'べて']);
+  assert.equal(parse({ ...writing, SentenceFront: '<u>さがして</u>', SentenceBack: '調べて' }), null, 'another word');
+});
+
+test('shows what tells a word from others that sound the same', () => {
+  const aunt = { Kanji: '伯母', Kana: 'おば', SentenceFront: '<u>おば</u>', SentenceBack: '<u>伯母</u>' };
+  assert.equal(parse({ ...aunt, Disambiguation: '父母の姉<br>' })!.choices, '父〇の姉');
+  assert.equal(parse({ ...aunt, Disambiguation: 'x叔' })!.choices, '×叔');
+  assert.equal(parse(aunt)!.choices, undefined);
+});
+
+test('rejects a word that a row of boxes or the sentence spoils', () => {
+  const reject = (fields: Record<string, string>, reason: string) => assert.equal(parse({ ...writing, ...fields }), null, reason);
+  reject({ Kanji: '繰り返す', SentenceFront: '<u>くりかえす</u>', SentenceBack: '<u>繰り返す</u>' }, 'kana between the kanji');
+  reject({ SentenceFront: '<u>しらべ</u>て調査', SentenceBack: '<u>調べ</u>て調査' }, 'the answer is in the sentence');
+  reject({ SentenceFront: '<u>しらべ</u>と<u>しらべ</u>' }, 'two gaps');
+  reject({ SentenceBack: '辞書で<u>比べましょう</u>。' }, 'the back has another word');
+  reject({ SentenceFront: '辞書で<u>しらべま</u>しょう' }, 'the underlines differ');
+});
+
 test('rejects notes without a reading or an answer', () => {
   assert.equal(parse({ 問題: '読みなし', Kanji: '褌' }), null);
   assert.equal(parse({ 問題: '【フンドシ】', Kanji: '' }), null);

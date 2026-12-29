@@ -1,12 +1,12 @@
 import type { Question } from '../server/questions.ts';
 
-const ENTITIES: Record<string, string> = { nbsp: ' ', lt: '<', gt: '>', quot: '"', amp: '&' };
+const ENTITIES: Record<string, string> = { nbsp: ' ', lt: '<', gt: '>', quot: '"', amp: '&', '#x27': "'" };
 
 function plain(html: string): string {
   return html
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<[^>]*>/g, '')
-    .replace(/&(nbsp|lt|gt|quot|amp);/g, (_, name: string) => ENTITIES[name]!)
+    .replace(/&(nbsp|lt|gt|quot|amp|#x27);/g, (_, name: string) => ENTITIES[name]!)
     .trim();
 }
 
@@ -93,6 +93,46 @@ function parseKyujitai(field: Field): Question | [] | null {
   };
 }
 
+/** The text before, inside and after an underline, on one line. */
+function underlined(html: string): string[] {
+  const text = plain(html.replace(/<\/?div>/g, '<br>').replace(/<\/?u>/g, '\0'));
+  return text.replace(/\s*\n\s*/g, '\u3000').split('\0');
+}
+
+/** A 書き取り note underlines a word, in kana on the front and in kanji on the back. */
+function parseWriting(field: Field): Question | null {
+  const [word, reading, front, back] = [
+    plain(field('Kanji')),
+    plain(field('Kana')),
+    underlined(field('SentenceFront')),
+    underlined(field('SentenceBack')),
+  ];
+  if (front.length !== 3) return null;
+  const [before, asked, after] = front as [string, string, string];
+  // A few backs have no underline. The word itself will do, in its dictionary form.
+  const [written, spoken] = back.length === 3 ? [back[1]!, asked] : [word, reading];
+  const [, lead, kanji, tail] = /^(\P{Script=Han}*)(\p{Script=Han}+)(\P{Script=Han}*)$/u.exec(written) ?? [];
+  if (!kanji || !spoken.startsWith(lead!) || !spoken.endsWith(tail!)) return null;
+  const gap = spoken.slice(lead!.length, spoken.length - tail!.length);
+  if (!gap || !asked.startsWith(lead + gap)) return null;
+  // The word can be longer than what is underlined, or the other way round.
+  const own = word.replace(/\P{Script=Han}/gu, '');
+  if (!own || (!own.includes(kanji) && !kanji.includes(own))) return null;
+  if ((before + after).includes(kanji)) return null;
+
+  const note = plain(field('Disambiguation'))
+    .replace(/^[x☓]/, '×')
+    .replace(/\p{Script=Han}/gu, (character) => (kanji.includes(character) ? '〇' : character));
+  return {
+    before: before + lead,
+    reading: gap,
+    after: asked.slice(lead!.length + gap.length) + after,
+    ...(note && { choices: note }),
+    answers: [kanji],
+    meaning: `${word}（${reading}）\n${plain(field('Meaning')).replace(/\s*\n\s*/g, '\n')}`.trim(),
+  };
+}
+
 /**
  * Turn a note into a question, or into several ways to ask it. The list is empty
  * if the note isn't worth asking. Returns null for other kinds of note. Each deck
@@ -101,6 +141,7 @@ function parseKyujitai(field: Field): Question | [] | null {
 export function parseNote(field: Field): Question | Question[] | null {
   if (field('FirstHalf')) return parseYoji(field);
   if (field('Shinjitai')) return parseKyujitai(field);
+  if (field('SentenceFront')) return parseWriting(field);
   const prompt = /^(.*?)【([^】]+)】(.*)$/s.exec(plain(field('問題') || field('Sentence')));
   const own = words(field('Kanji'));
   if (!prompt || !own.length) return null;
