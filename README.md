@@ -12,7 +12,8 @@ Discord Activity), and the bot posts the scores.
 2. Players press 書く to join, and anyone presses Start.
 3. Everyone writes the 【reading】 in kanji. Retries are free. Once somebody is
    right, the others have 15 seconds left. Every right answer is worth 1 point.
-4. The answer stays up for 20 seconds, or until everyone presses Next.
+4. The answer stays up for 20 seconds, or until everyone presses Next, next to
+   what each player last submitted.
    Space and Enter press Submit or Next, whichever is showing.
 5. The first to reach the points wins, and the bot posts the scores. A game also
    ends when someone presses End quiz, after 3 questions nobody tried, or when
@@ -27,6 +28,7 @@ accepts 々 for a repeated kanji.
 - `server/`: one program that serves the page, runs the games and is the bot.
   - `game.ts`: rules, timers and scores. `discord.ts`: bot and login.
   - `web.ts`: page and connections. `grade.ts`, `recognise.ts`: grading.
+  - `compact.ts`: shrinks writing before players see each other's.
 - `shared/protocol.ts`: messages between the two.
 - `scripts/`: import questions and stroke data into `data/`.
 - `test/`: run with `npm test`.

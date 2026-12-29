@@ -71,13 +71,14 @@ export function startWeb(options: WebOptions): Server {
     const existing = rooms.get(key);
     if (existing) return existing;
     const sockets: Room['sockets'] = new Map();
+    const sendAll = (message: ToClient) => {
+      for (const socket of sockets.keys()) send(socket, message);
+    };
     const game = new Game({
       ...options,
       settings: () => options.settings(channelId),
-      onChange: () => {
-        const message: ToClient = { type: 'game', game: room.game.view() };
-        for (const socket of sockets.keys()) send(socket, message);
-      },
+      onChange: () => sendAll({ type: 'game', game: room.game.view() }),
+      onReveal: (writing) => sendAll({ type: 'writing', writing }),
       onOver: (summary) => options.onOver(channelId, summary),
       onEmpty: () => {
         rooms.delete(key);
@@ -110,6 +111,8 @@ export function startWeb(options: WebOptions): Server {
       player = { id: identity.id, room };
       sessions.set(session, identity);
       send(socket, { type: 'welcome', session, you: identity.id });
+      const { writing } = room.game;
+      if (writing) send(socket, { type: 'writing', writing });
       room.sockets.set(socket, identity.id);
       room.game.join(identity.id, identity.name);
     }

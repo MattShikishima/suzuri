@@ -41,6 +41,12 @@ export interface GameView {
   players: PlayerView[];
 }
 
+/** What a player last submitted, from 0 to 1 across each box. */
+export interface Writing {
+  id: string;
+  boxes: FlatStroke[][];
+}
+
 export type ToServer =
   | { type: 'join'; code: string; instanceId: string }
   | { type: 'guest'; name: string }
@@ -55,4 +61,6 @@ export type ToClient =
   | { type: 'welcome'; session: string; you: string }
   | { type: 'rejected'; message: string }
   | { type: 'graded'; number: number; answer: string | null; readAs: string }
+  /** Everyone's writing. Sent once when a question ends, just before the game itself. */
+  | { type: 'writing'; writing: Writing[] }
   | { type: 'game'; game: GameView };

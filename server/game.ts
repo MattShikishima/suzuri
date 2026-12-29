@@ -5,7 +5,9 @@ import {
   type Phase,
   type PlayerView,
   type Settings,
+  type Writing,
 } from '../shared/protocol.ts';
+import { compact } from './compact.ts';
 import type { Grade } from './grade.ts';
 import { shuffled, type Question } from './questions.ts';
 
@@ -32,6 +34,8 @@ export interface GameOptions {
   grade: (boxes: FlatStroke[][], answers: readonly string[]) => Grade;
   strokes: (kanji: string) => FlatStroke[];
   onChange: () => void;
+  /** A question ended. Called just before onChange. */
+  onReveal: (writing: Writing[]) => void;
   onOver: (summary: Summary) => void;
   /** Everyone has been gone for EMPTY_LIMIT. */
   onEmpty: () => void;
@@ -50,6 +54,8 @@ export class Game {
   /** Whether anyone tried the current question, and how many went untried. */
   #tried = false;
   #idle = 0;
+  /** What each player last submitted for the current question. */
+  #writing = new Map<string, FlatStroke[][]>();
   #deadline = 0;
   #timer: NodeJS.Timeout | undefined;
   #emptyTimer: NodeJS.Timeout | undefined;
@@ -65,6 +71,12 @@ export class Game {
 
   get #present(): PlayerView[] {
     return [...this.#players.values()].filter((player) => player.connected);
+  }
+
+  /** Everyone's writing, or null while it would give the answer away. */
+  get writing(): Writing[] | null {
+    if (this.#phase !== 'reveal') return null;
+    return [...this.#writing].map(([id, boxes]) => ({ id, boxes }));
   }
 
   join(id: string, name: string): void {
@@ -124,6 +136,7 @@ export class Game {
     const player = this.#writer(id, number);
     if (!player) return null;
     this.#tried = true;
+    this.#writing.set(id, compact(boxes));
     const grade = this.#options.grade(boxes, this.#question!.answers);
     if (grade.answer) {
       const first = ![...this.#players.values()].some((other) => other.status === 'correct');
@@ -188,6 +201,7 @@ export class Game {
     this.#question = this.#queue.pop()!;
     this.#number++;
     this.#tried = false;
+    this.#writing.clear();
     for (const player of this.#players.values()) {
       player.status = 'writing';
       player.ready = false;
@@ -204,6 +218,7 @@ export class Game {
     const solvedBy = [...this.#players.values()].filter((p) => p.status === 'correct').map((p) => p.id);
     this.#asked.push({ question: this.#question!, solvedBy });
     this.#setTimer(REVEAL);
+    this.#options.onReveal(this.writing!);
     this.#options.onChange();
   }
 

@@ -1,4 +1,10 @@
-import { describeRules, type FlatStroke, type GameView, type PlayerView } from '../../shared/protocol.ts';
+import {
+  describeRules,
+  type FlatStroke,
+  type GameView,
+  type PlayerView,
+  type Writing,
+} from '../../shared/protocol.ts';
 import { Boxes } from './boxes.ts';
 import { Connection } from './connection.ts';
 
@@ -16,6 +22,8 @@ const boxes = new Boxes(byId('boxes'));
 
 let you = '';
 let game: GameView | null = null;
+/** What everyone submitted for the question that just ended. */
+let writing: Writing[] = [];
 let connected = false;
 /** Whether the message on show is about the connection, not the quiz. */
 let problemShown = true;
@@ -29,6 +37,8 @@ const connection = new Connection(
     if (message.type === 'welcome') {
       you = message.you;
       connected = true;
+    } else if (message.type === 'writing') {
+      writing = message.writing;
     } else if (message.type === 'game') {
       show(message.game);
     } else if (message.type === 'graded' && game?.phase === 'question' && message.number === game.number) {
@@ -55,19 +65,23 @@ function show(next: GameView): void {
   if (previous?.phase !== next.phase) phaseStart = performance.now();
   deadline = next.remaining === null ? null : performance.now() + next.remaining;
   const me = next.players.find((player) => player.id === you);
-  const writing = next.phase === 'question' && me?.status === 'writing';
+  const canWrite = next.phase === 'question' && me?.status === 'writing';
   const playing = next.phase === 'question' || next.phase === 'reveal';
   const newQuestion =
     next.phase === 'question' && (previous?.phase !== 'question' || previous.number !== next.number);
 
   if (newQuestion || !previous) boxes.reset();
-  boxes.enabled = writing;
-  for (const button of document.querySelectorAll<HTMLButtonElement>('.pen')) button.disabled = !writing;
-  add.disabled = !writing || boxes.full;
+  boxes.enabled = canWrite;
+  for (const button of document.querySelectorAll<HTMLButtonElement>('.pen')) {
+    button.disabled = !canWrite;
+    button.hidden = next.phase === 'reveal';
+  }
+  add.disabled = !canWrite || boxes.full;
   byId('end').hidden = !playing;
 
   showPrompt(next);
   showAnswer(next);
+  showWriting(next);
   showPlayers(next);
   showMainButton(next, me);
   tick();
@@ -107,8 +121,36 @@ function showAnswer({ answer }: GameView): void {
   if (!answer) return;
   const [word, ...others] = answer.answers;
   byId('word').textContent = others.length ? `${word}（別答: ${others.join('、')}）` : word!;
-  byId('models').replaceChildren(...answer.models.map(({ kanji, strokes }) => drawModel(kanji, strokes)));
   byId('meaning').textContent = answer.meaning;
+}
+
+/** Once a question is over, compare everyone's writing with the answer. */
+function showWriting({ answer, players }: GameView): void {
+  byId('boxes').hidden = !!answer;
+  byId('writing').hidden = !answer;
+  if (!answer) return;
+  const cards = [drawCard('Answer', answer.models.map(({ strokes }) => drawBox(strokes, 109)))];
+  for (const player of players) {
+    const submitted = writing.find(({ id }) => id === player.id)?.boxes;
+    // Your own unfinished writing is only shown to you.
+    const strokes = submitted ?? (player.id === you ? boxes.read() : []);
+    if (!strokes.length && !player.connected) continue;
+    const card = drawCard(player.name, strokes.map((box) => drawBox(box, 1)));
+    card.classList.toggle('correct', player.status === 'correct');
+    cards.push(card);
+  }
+  byId('writing').replaceChildren(...cards);
+}
+
+function drawCard(title: string, drawings: SVGSVGElement[]): HTMLElement {
+  const card = document.createElement('figure');
+  const caption = document.createElement('figcaption');
+  caption.textContent = title;
+  const row = document.createElement('div');
+  if (drawings.length) row.append(...drawings);
+  else row.textContent = 'No answer';
+  card.append(caption, row);
+  return card;
 }
 
 function showPlayers({ phase, players }: GameView): void {
@@ -151,11 +193,11 @@ function showMainButton({ phase, players }: GameView, me: PlayerView | undefined
     !connected || (phase === 'question' && me?.status !== 'writing') || (phase === 'reveal' && !!me?.ready);
 }
 
-function drawModel(kanji: string, strokes: FlatStroke[]): SVGSVGElement {
+/** Draw one kanji whose coordinates run from 0 to `size`. */
+function drawBox(strokes: FlatStroke[], size: number): SVGSVGElement {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', '0 0 109 109');
-  svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', kanji);
+  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
+  svg.setAttribute('stroke-width', String(size / 31));
   for (const stroke of strokes) {
     const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
     line.setAttribute('points', stroke.join(' '));

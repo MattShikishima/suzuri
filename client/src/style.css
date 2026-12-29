@@ -74,15 +74,19 @@ button:disabled { opacity: 0.5; cursor: default; }
 .erase:hover { background: #00000033; }
 #result { margin: 0 0 1rem; font-size: 1.1rem; min-height: 1.5em; }
 #result.correct { color: #57c98a; }
-#models { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-#models svg { width: 6rem; border-radius: 8px; background: #fbfaf5; }
-#models polyline {
-  fill: none;
-  stroke: #1b1b1f;
-  stroke-width: 3.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+#writing {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+  gap: 1.25rem 1.5rem;
+  margin-top: 1.25rem;
 }
+#writing figure { margin: 0; min-width: 0; }
+#writing figcaption { margin-bottom: 0.4rem; line-height: 1.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#writing .correct figcaption { color: #57c98a; }
+#writing .correct figcaption::after { content: ' ✓'; }
+#writing figure > div { display: flex; gap: 0.5rem; color: #949ba4; }
+#writing svg { flex: 1; min-width: 0; max-width: 13rem; aspect-ratio: 1; border-radius: 8px; background: #fbfaf5; }
+#writing polyline { fill: none; stroke: #1b1b1f; stroke-linecap: round; stroke-linejoin: round; }
 #word { margin: 0 0 0.5rem; font-size: 1.2rem; }
 #meaning { margin: 0.75rem 0 1.5rem; line-height: 1.7; white-space: pre-line; }
 #players { margin: 0 0 1rem; padding: 0; list-style: none; }

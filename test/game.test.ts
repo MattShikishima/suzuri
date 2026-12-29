@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
+import type { Writing } from '../shared/protocol.ts';
 import { AFTER_FIRST, EMPTY_LIMIT, Game, IDLE_LIMIT, REVEAL, type Summary } from '../server/game.ts';
 
 const RIGHT = [[[1]]];
 const WRONG = [[[0]]];
+const RIGHT_LINE = [[[1, 0, 1, 1]]];
 const settings = { points: 2, seconds: 30 };
 let summaries: Summary[];
+let revealed: Writing[][];
 let emptied: number;
 let game: Game;
 
@@ -13,6 +16,7 @@ mock.timers.enable({ apis: ['setTimeout', 'Date'] });
 
 beforeEach(() => {
   summaries = [];
+  revealed = [];
   emptied = 0;
   game = new Game({
     questions: [{ before: '', reading: 'アイクチ', after: 'に鍔', answers: ['匕首', '合口'], meaning: '意味' }],
@@ -20,6 +24,7 @@ beforeEach(() => {
     grade: (boxes) => ({ answer: boxes[0]![0]![0] === 1 ? '匕首' : null, readAs: '匕育' }),
     strokes: () => [[0, 0, 1, 1]],
     onChange: () => {},
+    onReveal: (writing) => revealed.push(writing),
     onOver: (summary) => summaries.push(summary),
     onEmpty: () => emptied++,
   });
@@ -53,6 +58,7 @@ test('gives 10 more seconds for each kanji after the first', () => {
       grade: () => ({ answer: null, readAs: '' }),
       strokes: () => [],
       onChange: () => {},
+      onReveal: () => {},
       onOver: () => {},
       onEmpty: () => {},
     });
@@ -93,6 +99,28 @@ test('moves on when everyone is ready, and ignores answers to old questions', ()
   assert.equal(game.submit('a', 1, RIGHT), null);
   game.giveUp('a', 1);
   assert.equal(game.view().players[0]!.status, 'writing');
+});
+
+test("shows everyone's last attempt, but only once the question is over", () => {
+  game.start();
+  game.submit('b', 1, WRONG);
+  game.submit('b', 1, [[[0, 0, 0.5, 0.5]]]);
+  assert.equal(game.writing, null);
+  assert.equal(revealed.length, 0);
+  game.submit('a', 1, RIGHT_LINE);
+  game.giveUp('b', 1);
+  const expected = [
+    { id: 'b', boxes: [[[0, 0, 0.5, 0.5]]] },
+    { id: 'a', boxes: RIGHT_LINE },
+  ];
+  assert.deepEqual(revealed, [expected]);
+  assert.deepEqual(game.writing, expected, 'for anyone who joins now');
+  game.ready('a', 1);
+  assert.equal(revealed.length, 1, 'sent once');
+  game.ready('b', 1);
+  game.giveUp('a', 2);
+  game.giveUp('b', 2);
+  assert.deepEqual(revealed[1], [], 'nothing carried over');
 });
 
 test('ends at the winning score and reports it once', () => {
