@@ -28,7 +28,7 @@ const decks = readdirSync(new URL('decks/', dataFolder)).map((name) => load<Deck
 const used = new Set(decks.flatMap((deck) => deck.questions.flat()).flatMap(({ answers }) => [...answers[0]!]));
 const toCopy = [...used].filter((kanji) => rare.has(kanji) && strokes[kanji] && !written.has(kanji));
 
-const server = startWeb({
+const { server } = startWeb({
   site: fileURLToPath(new URL('../dist', import.meta.url)),
   questions: () =>
     toCopy
@@ -45,7 +45,8 @@ const server = startWeb({
   identify: async () => Promise.reject(new Error('This runs without Discord')),
   allowGuests: true,
   onGranted: () => {},
-  onOver: () => console.log(`${written.size} kanji are saved in data/samples. Thank you!`),
+  onOver: async () => console.log(`${written.size} kanji are saved in data/samples. Thank you!`),
+  health: () => ({ version: 'dev', bot: null }),
 });
 server.listen(PORT, 'localhost', () => {
   console.log(`${toCopy.length} kanji to choose from, ${written.size} already saved.`);

@@ -79,7 +79,7 @@ export class Game {
     this.#settings = options.settings();
   }
 
-  get #playing(): boolean {
+  get playing(): boolean {
     return this.#phase === 'question' || this.#phase === 'reveal';
   }
 
@@ -133,7 +133,7 @@ export class Game {
   }
 
   start(): void {
-    if (this.#playing) return;
+    if (this.playing) return;
     const settings = this.#options.settings();
     if (settings.deck !== this.#settings.deck) this.#queue = [];
     this.#settings = settings;
@@ -148,7 +148,7 @@ export class Game {
 
   /** Stop now and report the scores. Does nothing between games. */
   end(): void {
-    if (!this.#playing) return;
+    if (!this.playing) return;
     this.#setTimer(null);
     if (this.#phase === 'question' && this.#tried) this.#record();
     this.#phase = 'over';
@@ -238,12 +238,12 @@ export class Game {
   }
 
   view(): GameView {
-    const question = this.#playing ? this.#question : null;
+    const question = this.playing ? this.#question : null;
     return {
       phase: this.#phase,
-      settings: this.#playing ? this.#settings : this.#options.settings(),
+      settings: this.playing ? this.#settings : this.#options.settings(),
       number: this.#number,
-      remaining: this.#playing ? this.#remaining : null,
+      remaining: this.playing ? this.#remaining : null,
       prompt: question && {
         before: question.before,
         reading: question.reading,

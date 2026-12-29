@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { extname, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { FlatStroke, ToClient, ToServer } from '../shared/protocol.ts';
 import { Game, type GameOptions, type Summary } from './game.ts';
@@ -26,7 +27,16 @@ export interface WebOptions extends Pick<GameOptions, 'questions' | 'grade' | 's
   identify: (code: string, instanceId: string) => Promise<Identity>;
   /** Let anyone in without Discord. Only for testing on your own machine. */
   allowGuests: boolean;
-  onOver: (channelId: string | null, summary: Summary) => void;
+  /** Done once the scores are posted. */
+  onOver: (channelId: string | null, summary: Summary) => Promise<void>;
+  /** `bot` is whether it is connected to Discord, or null if there is none. */
+  health: () => { version: string; bot: boolean | null };
+}
+
+export interface Web {
+  server: Server;
+  /** End every quiz, wait until the scores are posted or `limit` ms have passed, and disconnect everyone. */
+  stop: (limit: number) => Promise<void>;
 }
 
 interface Room {
@@ -46,7 +56,7 @@ const LOGIN_LIMIT = 20_000;
 const PING_EVERY = 30_000;
 const SUBMIT_GAP = 500;
 
-export function startWeb(options: WebOptions): Server {
+export function startWeb(options: WebOptions): Web {
   // Only files that exist now can be served, so paths can't lead anywhere else.
   const files = new Map<string, { body: Buffer; type: string }>();
   for (const entry of readdirSync(options.site, { recursive: true, withFileTypes: true })) {
@@ -60,6 +70,13 @@ export function startWeb(options: WebOptions): Server {
   const server = createServer((request, response) => {
     // Not new URL(), which throws for paths such as //.
     const path = request.url!.split('?', 1)[0]!;
+    if (path === '/healthz' && request.method === 'GET') {
+      const { version, bot } = options.health();
+      const games = [...rooms.values()].filter(({ game }) => game.playing).length;
+      response.writeHead(bot === false ? 503 : 200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      response.end(JSON.stringify({ version, games, bot }));
+      return;
+    }
     const file = files.get(path);
     if (!file || (request.method !== 'GET' && request.method !== 'HEAD')) {
       response.writeHead(404).end('Not found');
@@ -75,6 +92,9 @@ export function startWeb(options: WebOptions): Server {
   /** Lets a player whose connection dropped come back without logging in again. */
   const sessions = new Map<string, Identity>();
   let guests = 0;
+  /** Scores that are being posted. */
+  const posts = new Set<Promise<void>>();
+  let stopping = false;
 
   function openRoom({ room: key, channelId }: Identity): Room {
     const existing = rooms.get(key);
@@ -88,7 +108,13 @@ export function startWeb(options: WebOptions): Server {
       settings: () => options.settings(channelId),
       onChange: () => sendAll({ type: 'game', game: room.game.view() }),
       onReveal: (writing) => sendAll({ type: 'writing', writing }),
-      onOver: (summary) => options.onOver(channelId, summary),
+      onOver: (summary) => {
+        const post: Promise<void> = options
+          .onOver(channelId, summary)
+          .catch((error) => console.error('Could not post the scores:', error))
+          .finally(() => posts.delete(post));
+        posts.add(post);
+      },
       onEmpty: () => {
         rooms.delete(key);
         for (const [session, identity] of sessions) if (identity.room === key) sessions.delete(session);
@@ -118,6 +144,8 @@ export function startWeb(options: WebOptions): Server {
 
     function enter(identity: Identity, session: string): void {
       if (socket.readyState !== WebSocket.OPEN) return;
+      // Not rejected, so that the page tries again and finds the next server.
+      if (stopping) return socket.close();
       const room = openRoom(identity);
       player = { id: identity.id, room };
       sessions.set(session, identity);
@@ -141,8 +169,9 @@ export function startWeb(options: WebOptions): Server {
 
       if (player) {
         const { id, room } = player;
-        if (message.type === 'start') room.game.start();
-        else if (message.type === 'end') room.game.end();
+        if (message.type === 'start') {
+          if (!stopping) room.game.start();
+        } else if (message.type === 'end') room.game.end();
         else if (message.type === 'give up') room.game.giveUp(id, message.number);
         else if (message.type === 'ready') room.game.ready(id, message.number);
         else if (message.type === 'appeal') room.game.appeal(id, message.number);
@@ -213,7 +242,16 @@ export function startWeb(options: WebOptions): Server {
     });
   });
 
-  return server;
+  async function stop(limit: number): Promise<void> {
+    stopping = true;
+    server.close();
+    for (const { game } of rooms.values()) game.end();
+    await Promise.race([Promise.all(posts), sleep(limit, undefined, { ref: false })]);
+    if (posts.size) console.error('Some scores could not be posted in time');
+    for (const socket of sockets.clients) socket.close();
+  }
+
+  return { server, stop };
 }
 
 function send(socket: WebSocket, message: ToClient): void {

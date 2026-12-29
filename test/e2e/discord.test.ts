@@ -50,3 +50,28 @@ test('plays inside Discord with only the pen, Space and Enter', async (t) => {
   assert.deepEqual(results[0]!.standings.map(({ id, score }) => [id, score]), [['Aki', 1], ['Ben', 1]]);
   assert.deepEqual(problems, []);
 });
+
+test('comes back to a fresh lobby after the server restarts', async (t) => {
+  const { open, restart, results, problems } = await startQuiz(t, { discord: true });
+  const aki = await open('Aki');
+  await aki.see('#players', 'Aki');
+  const ben = await open('Ben');
+  await aki.see('#players', 'Ben');
+  await aki.click('#main');
+  await ben.see('#main', 'Submit');
+  const word = await ben.answer();
+  await ben.write(word);
+  await ben.click('#main');
+  await ben.see('#result', `Correct! ${word}`);
+
+  await restart();
+  assert.deepEqual(results[0]!.standings.map(({ id, score }) => [id, score]), [['Ben', 1], ['Aki', 0]]);
+  for (const player of [aki, ben]) {
+    await player.see('#result', 'Press Start when everyone is here.');
+    await player.see('#main:enabled', 'Start');
+  }
+  await aki.see('#players', 'Ben');
+  await ben.click('#main');
+  await aki.see('#main:enabled', 'Submit');
+  assert.deepEqual(problems, []);
+});

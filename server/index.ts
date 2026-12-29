@@ -1,5 +1,6 @@
 // The quiz server. With --local it runs without Discord, for testing.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import type { FlatStroke } from '../shared/protocol.ts';
 import { Bot, DEFAULTS, formatResults, identify } from './discord.ts';
@@ -10,7 +11,8 @@ import { startWeb } from './web.ts';
 
 const local = process.argv.includes('--local');
 // The tunnel points at 5173. Local mode lets anyone in, so it stays off that port.
-const port = local ? 5174 : 5173;
+const port = Number(process.env.PORT || (local ? 5174 : 5173));
+const host = process.env.HOST || 'localhost';
 
 function fail(message: string): never {
   console.error(message);
@@ -56,6 +58,10 @@ if (!local) {
   if (missing.length) fail(`Missing from .env: ${missing.map(([, name]) => name).join(', ')}. See .env.example.`);
 }
 
+/** scripts/deploy.sh writes this file into each release. */
+const versionFile = new URL('../version', import.meta.url);
+const version = existsSync(versionFile) ? readFileSync(versionFile, 'utf8').trim() : 'dev';
+
 /** Keep writing that was wrongly refused, for scripts/benchmark.ts. */
 function saveRefused({ answers, mistake }: Question, boxes: FlatStroke[][]): void {
   try {
@@ -68,7 +74,7 @@ function saveRefused({ answers, mistake }: Question, boxes: FlatStroke[][]): voi
 }
 
 const bot = local ? null : new Bot(deckNames);
-const server = startWeb({
+const { server, stop: stopWeb } = startWeb({
   site: fileURLToPath(new URL('../dist', import.meta.url)),
   questions: (deck) => byName.get(deck)!,
   read: (boxes) => read(toLines(boxes)),
@@ -82,15 +88,29 @@ const server = startWeb({
     // Never anyone else's, as no privacy page tells them about it yet.
     if (local || id === process.env.SAVE_SAMPLES_OF) saveRefused(question, boxes);
   },
-  onOver: (channelId, summary) => {
-    if (bot && channelId) {
-      bot.postResults(channelId, summary).catch((error) => console.error('Could not post the scores:', error));
-    } else console.log(formatResults(summary));
+  onOver: async (channelId, summary) => {
+    if (bot && channelId) await bot.postResults(channelId, summary);
+    else console.log(formatResults(summary));
   },
+  health: () => ({ version, bot: bot && bot.ready }),
 });
 server.on('error', (error) => fail(`Could not start on port ${port}: ${error.message}`));
-server.listen(port, 'localhost', () => {
+server.listen(port, host, () => {
   console.log(`Decks: ${decks.map((deck) => `${deck.name} (${deck.questions.length})`).join(', ')}`);
-  console.log(`Listening on http://localhost:${port}`);
+  console.log(`Listening on http://${host}:${port}`);
 });
+
+let stopping = false;
+/** systemd allows this 30 seconds in all. */
+async function stop(): Promise<void> {
+  if (stopping) return;
+  stopping = true;
+  console.log('Stopping. Running quizzes end now.');
+  await stopWeb(20_000);
+  // Discord may never answer if the network is down.
+  await Promise.race([bot?.stop(), sleep(3000)]);
+  process.exit(0);
+}
+process.on('SIGTERM', stop).on('SIGINT', stop);
+
 await bot?.start(env.token);

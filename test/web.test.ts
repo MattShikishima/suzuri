@@ -10,12 +10,12 @@ import type { ToClient } from '../shared/protocol.ts';
 import { readMessage } from '../server/messages.ts';
 import { startWeb, type WebOptions } from '../server/web.ts';
 
-async function start(t: TestContext, options: Partial<WebOptions> = {}): Promise<number> {
+async function startAll(t: TestContext, options: Partial<WebOptions> = {}) {
   const site = mkdtempSync(join(tmpdir(), 'kakitori-'));
   writeFileSync(join(site, 'index.html'), 'page');
   mkdirSync(join(site, 'assets'));
   writeFileSync(join(site, 'assets/index-BqXk1a2b.js'), 'script');
-  const server = startWeb({
+  const { server, stop } = startWeb({
     site,
     questions: () => [{ before: '', reading: 'アイクチ', after: 'に鍔', answers: ['匕首'], meaning: '意味' }],
     settings: () => ({ deck: '諺', points: 5, seconds: 60 }),
@@ -28,7 +28,8 @@ async function start(t: TestContext, options: Partial<WebOptions> = {}): Promise
     },
     allowGuests: false,
     onGranted: () => {},
-    onOver: () => {},
+    onOver: async () => {},
+    health: () => ({ version: 'v1', bot: true }),
     ...options,
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -37,8 +38,10 @@ async function start(t: TestContext, options: Partial<WebOptions> = {}): Promise
     server.close();
     rmSync(site, { recursive: true });
   });
-  return (server.address() as AddressInfo).port;
+  return { port: (server.address() as AddressInfo).port, stop };
 }
+
+const start = async (t: TestContext, options?: Partial<WebOptions>) => (await startAll(t, options)).port;
 
 async function connect(t: TestContext, port: number) {
   const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
@@ -71,6 +74,28 @@ test('lets browsers keep the hashed files, but not the page', async (t) => {
   const cache = async (path: string) => (await fetch(`http://127.0.0.1:${port}${path}`)).headers.get('cache-control');
   assert.equal(await cache('/'), 'no-cache');
   assert.equal(await cache('/assets/index-BqXk1a2b.js'), 'public, max-age=31536000, immutable');
+});
+
+test('says how it is doing', async (t) => {
+  let bot: boolean | null = true;
+  const port = await start(t, { health: () => ({ version: 'v1', bot }) });
+  const health = async () => {
+    const response = await fetch(`http://127.0.0.1:${port}/healthz`);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    return [response.status, await response.json()];
+  };
+  const player = await connect(t, port);
+  player.send({ type: 'join', code: 'good', instanceId: 'i' });
+  await player.wait('welcome');
+  assert.deepEqual(await health(), [200, { version: 'v1', games: 0, bot: true }]);
+  player.send({ type: 'start' });
+  await player.wait('game', (message) => message.game.phase === 'question');
+  bot = false;
+  assert.deepEqual(await health(), [503, { version: 'v1', games: 1, bot: false }]);
+  player.send({ type: 'end' });
+  await player.wait('game', (message) => message.game.phase === 'over');
+  bot = null;
+  assert.deepEqual(await health(), [200, { version: 'v1', games: 0, bot: null }]);
 });
 
 test('survives paths that are not valid URLs', async (t) => {
@@ -260,6 +285,67 @@ test('sends a hint to every device of the player who asked, and to nobody else',
   await ben.wait('game', (message) => message.game.players.some(({ hints }) => hints === 2));
   const received = JSON.stringify(ben.received);
   for (const secret of ['"boxes"', '109', '匕首']) assert.ok(!received.includes(secret), secret);
+});
+
+test('stops once the scores are posted, and lets nobody start or join meanwhile', { timeout: 10_000 }, async (t) => {
+  let posted = () => {};
+  const scores: number[] = [];
+  let logIn = () => {};
+  const { port, stop } = await startAll(t, {
+    onOver: (_, { standings }) => {
+      scores.push(...standings.map(({ score }) => score));
+      return new Promise((resolve) => (posted = resolve));
+    },
+    grade: () => ({ answer: '匕首', readAs: '匕首' }),
+    identify: async (code) => {
+      if (code === 'slow') await new Promise<void>((resolve) => (logIn = resolve));
+      return { id: code, name: code, room: 'r', channelId: 'c' };
+    },
+  });
+  const [aki, ben, late] = [await connect(t, port), await connect(t, port), await connect(t, port)];
+  aki.send({ type: 'join', code: 'aki', instanceId: 'i' });
+  await aki.wait('welcome');
+  aki.send({ type: 'start' });
+  await aki.wait('game', (message) => message.game.phase === 'question');
+  aki.send({ type: 'submit', number: 1, boxes: [[[0.1, 0.2, 0.3, 0.4]]] });
+  await aki.wait('graded');
+  ben.send({ type: 'join', code: 'slow', instanceId: 'i' });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  let stopped = false;
+  const stopping = stop(5000).then(() => (stopped = true));
+  await aki.wait('game', (message) => message.game.phase === 'over');
+  assert.deepEqual(scores, [1]);
+  aki.received.length = 0;
+  aki.send({ type: 'start' });
+  logIn();
+  late.send({ type: 'join', code: 'late', instanceId: 'i' });
+  await Promise.all([ben, late].map(({ socket }) => once(socket, 'close')));
+  // The page takes a rejection as final, and would not come back.
+  assert.deepEqual([...ben.received, ...late.received], []);
+  await assert.rejects(fetch(`http://127.0.0.1:${port}/`));
+  assert.deepEqual(aki.received, []);
+  assert.equal(aki.socket.readyState, WebSocket.OPEN);
+  assert.equal(stopped, false);
+
+  posted();
+  await Promise.all([stopping, once(aki.socket, 'close')]);
+  assert.deepEqual(aki.received, []);
+});
+
+test('stops even if the scores cannot be posted', { timeout: 10_000 }, async (t) => {
+  const logged = t.mock.method(console, 'error', () => {});
+  for (const onOver of [() => new Promise<void>(() => {}), async () => Promise.reject(new Error('HTTP 500'))]) {
+    const { port, stop } = await startAll(t, { onOver });
+    const player = await connect(t, port);
+    player.send({ type: 'join', code: 'good', instanceId: 'i' });
+    player.send({ type: 'start' });
+    await player.wait('game', (message) => message.game.phase === 'question');
+    player.send({ type: 'give up', number: 1 });
+    await player.wait('game', (message) => message.game.phase === 'reveal');
+    await Promise.all([stop(50), once(player.socket, 'close')]);
+  }
+  assert.equal(logged.mock.callCount(), 2);
 });
 
 test('refuses malformed requests for the point', () => {

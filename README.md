@@ -124,11 +124,15 @@ deck, run `npm run dev -- 国字`.
 
 The tunnel gets a new hostname each time it starts, so repeat step 7 after
 restarting it. After changing code or questions, restart `npm start`; the tunnel
-can keep running. Games in progress are lost on a restart.
+can keep running. Ctrl+C ends the running quizzes and posts their scores first, and
+open canvases connect again by themselves.
 
 Without the bot in the server, scores are posted as a reply to the last
 `/kakitori` or 書く press, which Discord only allows for 15 minutes. `/kakitori` says
 so in a private note.
+
+The environment variables `HOST` and `PORT` change where the quiz listens. `/healthz`
+shows its version, how many quizzes are running and whether the bot is connected.
 
 Until Discord verifies the app, the canvas only opens in DMs and servers with
 fewer than 25 members, for you, your developer team and your app testers.

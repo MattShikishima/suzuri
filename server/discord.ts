@@ -10,6 +10,7 @@ import {
   MessageFlags,
   PermissionFlagsBits,
   SlashCommandBuilder,
+  Status,
   type ButtonInteraction,
   type ChatInputCommandInteraction,
   type Interaction,
@@ -173,6 +174,15 @@ export class Bot {
 
   async start(token: string): Promise<void> {
     await this.#client.login(token);
+  }
+
+  async stop(): Promise<void> {
+    await this.#client.destroy();
+  }
+
+  /** Whether it is connected. The client's own isReady() stays true when the connection is lost. */
+  get ready(): boolean {
+    return this.#client.isReady() && this.#client.ws.shards.every(({ status }) => status === Status.Ready);
   }
 
   settings(channelId: string | null): Settings {

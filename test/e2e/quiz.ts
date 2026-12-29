@@ -185,25 +185,36 @@ export async function startQuiz(t: TestContext, { deck = DECK, points = 2, disco
   });
 
   const results: Summary[] = [];
-  const server = startWeb({
-    site,
-    questions: () => deck,
-    settings: () => ({ deck: '試し', points, seconds: 30 }),
-    read: (boxes) => readBoxes(toLines(boxes)),
-    grade: (boxes, readings, { answers, mistake }, shown) =>
-      grade(toLines(boxes), readings, answers, known, { mistake, variants, shown: toLines(shown) }),
-    strokes: (character) => kanji[character] ?? [],
-    identify: async (code) => ({ id: code, name: code, room: 'i', channelId: 'c' }),
-    allowGuests: !discord,
-    onGranted: () => {},
-    onOver: (_, summary) => results.push(summary),
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const startServer = async (port: number) => {
+    const web = startWeb({
+      site,
+      questions: () => deck,
+      settings: () => ({ deck: '試し', points, seconds: 30 }),
+      read: (boxes) => readBoxes(toLines(boxes)),
+      grade: (boxes, readings, { answers, mistake }, shown) =>
+        grade(toLines(boxes), readings, answers, known, { mistake, variants, shown: toLines(shown) }),
+      strokes: (character) => kanji[character] ?? [],
+      identify: async (code) => ({ id: code, name: code, room: 'i', channelId: 'c' }),
+      allowGuests: !discord,
+      onGranted: () => {},
+      onOver: async (_, summary) => void results.push(summary),
+      health: () => ({ version: 'test', bot: null }),
+    });
+    await new Promise<void>((resolve) => web.server.listen(port, '127.0.0.1', resolve));
+    return web;
+  };
+  let web = await startServer(0);
   t.after(() => {
-    server.closeAllConnections();
-    server.close();
+    web.server.closeAllConnections();
+    web.server.close();
   });
-  const { port } = server.address() as AddressInfo;
+  const { port } = web.server.address() as AddressInfo;
+  /** Stop the server, and start a new one that knows nothing about its games. */
+  async function restart(): Promise<void> {
+    await web.stop(1000);
+    web.server.closeAllConnections();
+    web = await startServer(port);
+  }
 
   const discordPort = discord ? await fakeDiscord(t, folder, port) : 0;
   const browser = await chromium.launch({
@@ -228,5 +239,5 @@ export async function startQuiz(t: TestContext, { deck = DECK, points = 2, disco
     await page.goto(discord ? `https://discord.com/${name}` : `http://127.0.0.1:${port}/?name=${encodeURIComponent(name)}`);
     return player;
   }
-  return { open, results, problems };
+  return { open, restart, results, problems };
 }

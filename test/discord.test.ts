@@ -8,6 +8,7 @@ import {
   InteractionType,
   MessageFlags,
   PermissionFlagsBits,
+  Status,
 } from 'discord.js';
 import { Bot, formatResults, identify } from '../server/discord.ts';
 import type { Question } from '../server/questions.ts';
@@ -144,7 +145,7 @@ async function startBot(t: TestContext) {
     for (const note of sent.slice(1)) assert.equal(note.flags, MessageFlags.Ephemeral);
     return sent.slice(1).map(({ content }) => content);
   }
-  return { kakitori };
+  return { bot, client, kakitori };
 }
 
 test('says privately if the scores may not arrive', async (t) => {
@@ -171,4 +172,18 @@ test('says privately if the scores may not arrive', async (t) => {
     assert.match(notes[0]!, late);
     assert.match(notes[0]!, fix);
   }
+});
+
+test('knows whether it is connected', async (t) => {
+  const { bot, client } = await startBot(t);
+  assert.equal(bot.ready, false);
+  const shard = { status: Status.Ready };
+  client.ws.status = Status.Ready;
+  client.ws.shards.set(0, shard as never);
+  assert.equal(bot.ready, true);
+  shard.status = Status.Connecting;
+  assert.equal(bot.ready, false);
+  shard.status = Status.Ready;
+  await bot.stop();
+  assert.equal(bot.ready, false);
 });
