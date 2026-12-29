@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
-import { prepare, type KanjiFile } from '../server/grade.ts';
+import { prepare, prepareVariants, type KanjiFile } from '../server/grade.ts';
 
-const file: KanjiFile = JSON.parse(
-  readFileSync(new URL('../data/kanji.json', import.meta.url), 'utf8'),
-);
+const read = (name: string) => JSON.parse(readFileSync(new URL(`../data/${name}`, import.meta.url), 'utf8'));
+const file: KanjiFile = read('kanji.json');
 export const known = prepare(file);
+export const variants = prepareVariants(read('variants.json'));
 
 export function model(kanji: string): [number, number][][] {
   return file.kanji[kanji]!.map((flat) =>

@@ -7,6 +7,7 @@
     "dev": "vite build && node server/index.ts --local",
     "typecheck": "tsc --noEmit",
     "build-kanji": "node scripts/build-kanji.ts",
+    "build-variants": "node scripts/build-variants.ts",
     "test": "node --test test/*.test.ts",
     "import-anki": "node scripts/import-anki.ts",
     "start": "vite build && node --env-file=.env server/index.ts"

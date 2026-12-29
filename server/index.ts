@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Bot, DEFAULTS, formatResults, identify } from './discord.ts';
-import { grade, prepare, toLine, type KanjiFile } from './grade.ts';
+import { grade, prepare, prepareVariants, toLine, type KanjiFile, type VariantsFile } from './grade.ts';
 import type { Deck } from './questions.ts';
 import { startWeb } from './web.ts';
 
@@ -38,6 +38,7 @@ const deckNames = [...byName.keys()];
 const localDeck = process.argv[3] ?? deckNames[0]!;
 if (local && !byName.has(localDeck)) fail(`There is no deck "${localDeck}". Choose from: ${deckNames.join(', ')}`);
 const known = prepare(file);
+const variants = prepareVariants(load<VariantsFile>('variants.json', 'See "Variants" in README.md.'));
 
 const env = {
   clientId: process.env.VITE_DISCORD_CLIENT_ID ?? '',
@@ -54,7 +55,7 @@ const bot = local ? null : new Bot(deckNames);
 const server = startWeb({
   site: fileURLToPath(new URL('../dist', import.meta.url)),
   questions: (deck) => byName.get(deck)!,
-  grade: (boxes, { answers, mistake }) => grade(boxes.map((box) => box.map(toLine)), answers, known, mistake),
+  grade: (boxes, { answers, mistake }) => grade(boxes.map((box) => box.map(toLine)), answers, known, { mistake, variants }),
   strokes: (kanji) => file.kanji[kanji] ?? [],
   settings: (channelId) => bot?.settings(channelId) ?? { ...DEFAULTS, deck: localDeck },
   identify: (code, instanceId) => identify(env, code, instanceId),

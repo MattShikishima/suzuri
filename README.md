@@ -20,8 +20,8 @@ question on a shared canvas (a Discord Activity), and the bot posts the scores.
    everyone has been gone for 30 seconds.
 
 Grading is lenient: it ignores stroke order, stroke count and direction, and
-accepts 々 for a repeated kanji. For 旧字体, writing that is closer to the 新字体
-is wrong.
+accepts 々 for a repeated kanji. 旧字体 and 異体字 count as the same kanji, except in
+the 旧字体 deck, where writing that is closer to the 新字体 is wrong.
 
 ## Files
 
@@ -114,9 +114,15 @@ fewer than 25 members, for you, your developer team and your app testers.
 
 ## License
 
-[MIT](LICENSE), except for `data/kanji.json`. That file is a simplified copy of
-[KanjiVG](http://kanjivg.tagaini.net), © Ulrich Apel, and is under
-[CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) like the original.
+[MIT](LICENSE), except for two files in `data`, which keep the licenses of their
+sources:
+
+- `kanji.json` is a simplified copy of [KanjiVG](http://kanjivg.tagaini.net),
+  © Ulrich Apel, under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
+- `variants.json` is an edited extract of
+  [KANJIDIC2](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project), the property
+  of the [Electronic Dictionary Research and Development Group](https://www.edrdg.org),
+  under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
 ## Stroke data
 
@@ -126,3 +132,11 @@ To rebuild it from the newest source:
 
     git clone --depth 1 https://github.com/KanjiVG/kanjivg
     npm run build-kanji -- kanjivg/kanji
+
+## Variants
+
+`data/variants.json` lists the kanji that are accepted for each other, such as 国
+and 國. To correct it, edit `DIFFERENT` and `EXTRA` in `scripts/build-variants.ts`,
+unpack [kanjidic2.xml.gz](http://www.edrdg.org/kanjidic/kanjidic2.xml.gz) and run:
+
+    npm run build-variants -- path/to/kanjidic2.xml

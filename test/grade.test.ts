@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { grade } from '../server/grade.ts';
 import type { Line } from '../server/recognise.ts';
-import { known, model, untidy } from './helpers.ts';
+import { known, model, untidy, variants } from './helpers.ts';
 
 test('ignores stroke order, direction and joined strokes', () => {
   const strokes = untidy('遅', 7, 2);
@@ -106,8 +106,38 @@ test('does not take a 新字体 for the 旧字体', () => {
   for (const [modern, old, seed] of [['欄', '\uf91d', 2], ['勤', '\ufa34', 4], ['響', '\ufa69', 1]] as const) {
     const lines = untidy(modern, seed, 4);
     assert.equal(grade([lines], [old], known).answer, old, `${modern} is a close call`);
-    assert.equal(grade([lines], [old], known, modern).answer, null, `${modern} written`);
-    assert.equal(grade([untidy(old, seed, 2)], [old], known, modern).answer, old, `${old} written`);
+    assert.equal(grade([lines], [old], known, { mistake: modern }).answer, null, `${modern} written`);
+    assert.equal(grade([untidy(old, seed, 2)], [old], known, { mistake: modern }).answer, old, `${old} written`);
+  }
+});
+
+test('accepts 旧字体 and 異体字 for the usual form, and the other way round', () => {
+  const write = (word: string) => [...word].map((kanji, i) => untidy(kanji, i + 5, 3));
+  for (const [answer, written] of [
+    ['国学', '國學'],
+    ['国学', '国學'],
+    ['竈', '竃'],
+    ['裏', '裡'],
+    ['海', '\ufa45'],
+    ['堂堂', '堂々'],
+    ['国国', '國々'],
+    ['闘', '鬪'],
+    ['嘘', '噓'],
+    ['繫船', '繋舩'],
+  ] as const) {
+    assert.equal(grade(write(written), [answer], known, { variants }).answer, answer, `${written} for ${answer}`);
+  }
+  assert.equal(grade(write('國'), ['国'], known).answer, null, 'only because of the variants');
+  // Different kanji today, though KANJIDIC2 links some of them.
+  for (const [answer, written] of [['阪', '坂'], ['瓣', '辯'], ['針', '鍼'], ['弦', '絃'], ['着', '著']] as const) {
+    assert.equal(grade(write(written), [answer], known, { variants }).answer, null, `${written} for ${answer}`);
+  }
+});
+
+test('still asks for the exact form where that is the point', () => {
+  for (const written of ['亜', '亞']) {
+    const result = grade([untidy(written, 3, 3)], ['亞'], known, { mistake: '亜', variants });
+    assert.equal(result.answer, written === '亞' ? '亞' : null, written);
   }
 });
 

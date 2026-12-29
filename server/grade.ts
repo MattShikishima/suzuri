@@ -19,12 +19,29 @@ const LENIENCY = 1.15;
 /** Beyond this, naming a lookalike would be a wild guess. Neat writing scores about 0.1. */
 const UNRECOGNISABLE = 0.25;
 
+/** variants.json: pairs of kanji that are the 旧字体 or 異体字 of each other. */
+export interface VariantsFile {
+  source: string;
+  pairs: string;
+}
+
 type Known = ReadonlyMap<string, Float32Array>;
+type Variants = ReadonlyMap<string, readonly string[]>;
 
 export function prepare(file: KanjiFile): Map<string, Float32Array> {
   return new Map(
     Object.entries(file.kanji).map(([kanji, strokes]) => [kanji, shape(strokes.map(toLine))]),
   );
+}
+
+export function prepareVariants(file: VariantsFile): Map<string, string[]> {
+  const variants = new Map<string, string[]>();
+  for (const pair of file.pairs.split(' ')) {
+    const [a, b] = [...pair] as [string, string];
+    variants.set(a, [...(variants.get(a) ?? []), b]);
+    variants.set(b, [...(variants.get(b) ?? []), a]);
+  }
+  return variants;
 }
 
 export function toLine(flat: FlatStroke): Line {
@@ -33,17 +50,21 @@ export function toLine(flat: FlatStroke): Line {
 
 /**
  * Grade one word, given the strokes in each box. Lenient: stroke order, count
- * and direction are ignored. Writing that is closer to `mistake` is wrong.
+ * and direction are ignored, and any of the `variants` of a kanji will do.
+ *
+ * With a `mistake`, the exact form matters: variants don't count, and neither
+ * does writing that is closer to the mistake.
  */
 export function grade(
   boxes: readonly (readonly Line[])[],
   answers: readonly string[],
   known: Known,
-  mistake = '',
+  { mistake = '', variants = new Map() }: { mistake?: string; variants?: Variants } = {},
 ): Grade {
   const mistakes = [...mistake];
+  const allowed: Variants = mistake ? new Map() : variants;
   const possible = answers
-    .map((answer) => ({ answer, spellings: spellings(answer) }))
+    .map((answer) => ({ answer, spellings: spellings(answer, allowed) }))
     .filter((a) => a.spellings.length === boxes.length);
   const read = boxes.map((lines, i) =>
     readKanji(lines, possible.flatMap((a) => a.spellings[i]!), known, mistakes[i]),
@@ -57,9 +78,13 @@ export function grade(
   };
 }
 
-/** The ways to write each kanji: a repeat of the one before it can also be 々. */
-function spellings(answer: string): string[][] {
-  return [...answer].map((kanji, i, all) => (kanji === all[i - 1] ? [kanji, '々'] : [kanji]));
+/** The ways to write each kanji. A repeat of the one before it can also be 々. */
+function spellings(answer: string, variants: Variants): string[][] {
+  return [...answer].map((kanji, i, all) => [
+    kanji,
+    ...(variants.get(kanji) ?? []),
+    ...(kanji === all[i - 1] ? ['々'] : []),
+  ]);
 }
 
 function readKanji(
