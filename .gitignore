@@ -2,4 +2,9 @@ node_modules/
 dist/
 .env
 # Questions are made from personal Anki decks, and quote dictionaries.
-data/decks/
+data/decks
+# Downloaded by scripts/get-model.ts and scripts/benchmark.ts.
+data/model
+data/benchmark
+# Handwriting, kept to test the grading.
+data/samples
