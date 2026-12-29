@@ -6,6 +6,10 @@ export const SIZE = 64;
 const MARGIN = 4;
 /** Half the width of a line, in pixels. */
 const RADIUS = 1.75;
+/** Dots further than this outside the strokes are slips of the hand. In parts of the kanji's size. */
+const STRAY = 0.2;
+/** Stop after this much ink, in pixels. Real writing needs a tenth, but anyone can send a scribble. */
+const MOST_INK = 100 * SIZE;
 
 /**
  * Draw strokes as large as they fit, without changing their proportions. Pixels
@@ -13,23 +17,47 @@ const RADIUS = 1.75;
  */
 export function draw(lines: readonly Line[]): Float32Array {
   const pixels = new Float32Array(SIZE * SIZE);
-  const points = lines.flat();
-  if (!points.length) return pixels;
-  const [xs, ys] = [points.map((p) => p[0]), points.map((p) => p[1])];
-  const [left, right] = [Math.min(...xs), Math.max(...xs)];
-  const [top, bottom] = [Math.min(...ys), Math.max(...ys)];
+  if (!lines.length) return pixels;
+  const [left, top, right, bottom] = frame(lines);
   const scale = (SIZE - 2 * MARGIN) / Math.max(right - left, bottom - top, 1e-6);
   const toX = (x: number) => (x - (left + right) / 2) * scale + SIZE / 2;
   const toY = (y: number) => (y - (top + bottom) / 2) * scale + SIZE / 2;
 
+  let ink = 0;
   for (const line of lines) {
     for (let i = 0; i < line.length; i++) {
       // A dot is a line from a point to itself.
       const [from, to] = [line[Math.max(0, i - 1)]!, line[i]!];
+      ink += Math.hypot(to[0] - from[0], to[1] - from[1]) * scale;
+      if (ink > MOST_INK) return pixels;
       drawLine(pixels, toX(from[0]), toY(from[1]), toX(to[0]), toY(to[1]));
     }
   }
   return pixels;
+}
+
+type Frame = [left: number, top: number, right: number, bottom: number];
+
+/** The edges of the writing, leaving out dots that are far from the rest. */
+function frame(lines: readonly Line[]): Frame {
+  const box: Frame = [Infinity, Infinity, -Infinity, -Infinity];
+  const include = ([x, y]: Line[number]) => {
+    box[0] = Math.min(box[0], x);
+    box[1] = Math.min(box[1], y);
+    box[2] = Math.max(box[2], x);
+    box[3] = Math.max(box[3], y);
+  };
+  const isDot = (line: Line) => line.every(([x, y]) => x === line[0]![0] && y === line[0]![1]);
+  const dots = lines.filter(isDot);
+  const strokes = lines.filter((line) => !isDot(line));
+  for (const line of strokes.length ? strokes : dots) line.forEach(include);
+  const [left, top, right, bottom] = box;
+  const slack = STRAY * Math.max(right - left, bottom - top);
+  for (const [dot] of strokes.length ? dots : []) {
+    const [x, y] = dot!;
+    if (x >= left - slack && x <= right + slack && y >= top - slack && y <= bottom + slack) include(dot!);
+  }
+  return box;
 }
 
 /** Draw a line with round ends. The edge fades over one pixel. */

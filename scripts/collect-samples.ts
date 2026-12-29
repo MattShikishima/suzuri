@@ -31,7 +31,9 @@ const toCopy = [...used].filter((kanji) => rare.has(kanji) && strokes[kanji] && 
 const server = startWeb({
   site: fileURLToPath(new URL('../dist', import.meta.url)),
   questions: () =>
-    toCopy.map((kanji) => ({ before: '書き写す：', reading: kanji, after: '', answers: [kanji], meaning: '' })),
+    toCopy
+      .filter((kanji) => !written.has(kanji))
+      .map((kanji) => ({ before: '書き写す：', reading: kanji, after: '', answers: [kanji], meaning: '' })),
   settings: () => ({ deck: `${written.size} saved`, points: 100, seconds: 300 }),
   read: async () => [],
   grade: ([box], _, { answers }) => {

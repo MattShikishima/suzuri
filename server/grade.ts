@@ -21,12 +21,14 @@ const SCORE_MARGIN = 3;
 const LEAST_SCORE = 5;
 /** An answer's shape may be this far from the writing. Real writing is within about 0.2. */
 const FARTHEST = 0.3;
-/** An answer's shape may be this many times further away than the shape of the network's choice. */
+/** How many times further away an answer's shape may be than the closest other likely kanji's. */
 const LENIENCY = 1.3;
+/** The same for kanji the network doesn't know, and so can't call likely or not. */
+const LENIENCY_UNKNOWN = 1.5;
 
-/** The same for kanji the network doesn't know, where the shape has to decide alone. */
+/** When the shape has to decide alone, it may be this many times further away than the closest one. */
 const LENIENCY_ALONE = 1.15;
-/** Shapes to compare with then: this many of the network's choices, and all it doesn't know. */
+/** How many of the network's guesses to compare shapes with. */
 const RIVALS = 50;
 
 /** Beyond this, naming a lookalike would be a wild guess. Neat writing scores about 0.1. */
@@ -112,38 +114,48 @@ function readKanji(
 ): { accepted: Set<string>; looksLike: string | null } {
   const drawn = shape(lines);
   if (!drawn.length) return { accepted: new Set(), looksLike: null };
+  const gaps = new Map<string, number>();
   const gap = (kanji: string) => {
-    const model = known.get(kanji);
-    return model ? distance(drawn, model, Infinity) : Infinity;
+    let value = gaps.get(kanji);
+    if (value === undefined) {
+      const model = known.get(kanji);
+      value = model ? distance(drawn, model, Infinity) : Infinity;
+      gaps.set(kanji, value);
+    }
+    return value;
   };
+  const closest = (kanji: readonly string[]) => kanji.reduce((a, b) => (gap(b) < gap(a) ? b : a));
+
+  const guesses = reading.closest(RIVALS);
+  const best = guesses[0]!;
+  const unknown = [...known.keys()].filter((kanji) => reading.score(kanji) === undefined && !expected.includes(kanji));
+  const closestUnknown = closest(unknown);
 
   /** Whether the network knows a kanji, and the mistake it must not be. */
   const isRead = (kanji: string) =>
     reading.score(kanji) !== undefined && (!mistake || reading.score(mistake) !== undefined);
-  const least = Math.max(
-    LEAST_SCORE,
-    reading.score(reading.best)! - SCORE_MARGIN,
-    (mistake && reading.score(mistake)) || -Infinity,
+  const least = Math.max(LEAST_SCORE, reading.score(best)! - SCORE_MARGIN);
+  const isLikely = (kanji: string) => reading.score(kanji)! >= least;
+  const farthest = Math.min(
+    FARTHEST,
+    gap(closest([best, ...guesses.filter(isLikely)])) * LENIENCY,
+    gap(closestUnknown) * LENIENCY_UNKNOWN,
   );
-  const farthest = Math.min(FARTHEST, gap(reading.best) * LENIENCY);
+  const isMistake = (kanji: string) =>
+    !!mistake && reading.score(kanji)! < reading.score(mistake)! && gap(kanji) * LENIENCY > gap(mistake);
   const accepted = expected.filter(
-    (kanji) => isRead(kanji) && reading.score(kanji)! >= least && gap(kanji) <= farthest,
+    (kanji) => isRead(kanji) && isLikely(kanji) && gap(kanji) <= farthest && !isMistake(kanji),
   );
 
-  let looksLike = reading.best;
   const unread = expected.filter((kanji) => !isRead(kanji));
   if (unread.length) {
-    const unknown = [...known.keys()].filter((kanji) => reading.score(kanji) === undefined);
-    const rivals = [...expected, ...reading.closest(RIVALS), ...unknown, ...(mistake ? [mistake] : [])];
-    const gaps = new Map(rivals.map((kanji) => [kanji, gap(kanji)]));
-    const [closest, best] = [...gaps].reduce((a, b) => (b[1] < a[1] ? b : a));
-    const most = Math.min(best * LENIENCY_ALONE, mistake ? gaps.get(mistake)! : Infinity);
-    if (best <= UNRECOGNISABLE) accepted.push(...unread.filter((kanji) => gaps.get(kanji)! <= most));
-    looksLike = closest;
+    const nearest = gap(closest([...expected, ...guesses, ...unknown]));
+    const limit = Math.min(nearest * LENIENCY_ALONE, mistake ? gap(mistake) : Infinity);
+    if (nearest <= UNRECOGNISABLE) accepted.push(...unread.filter((kanji) => gap(kanji) <= limit));
   }
-  if (accepted.length) {
-    return { accepted: new Set(accepted), looksLike: accepted.reduce((a, b) => (gap(b) < gap(a) ? b : a)) };
-  }
+  if (accepted.length) return { accepted: new Set(accepted), looksLike: closest(accepted) };
+
+  const looksLike = gap(best) > gap(closestUnknown) * LENIENCY ? closestUnknown : best;
   // Naming the right kanji while refusing it would only confuse.
   const unclear = gap(looksLike) > UNRECOGNISABLE || expected.includes(looksLike);
   return { accepted: new Set(), looksLike: unclear ? null : looksLike };

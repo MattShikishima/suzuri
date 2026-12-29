@@ -179,6 +179,46 @@ test('still asks for the exact form where that is the point', async () => {
   }
 });
 
+test('tells close pairs apart when they are written well', async () => {
+  // The network finds both about as likely, or doesn't know the kanji written.
+  for (const [answer, written] of [
+    ['于', '干'], ['胄', '冑'], ['胃', '冑'], ['巳', '已'], ['鮴', '鮇'], ['蛯', '鮱'], ['嬋', '蟬'], ['寵', '龐'], ['峡', '俠'],
+  ] as const) {
+    assert.equal((await gradeBoxes([model(written)], [answer], { variants })).answer, null, `${written} for ${answer}`);
+    assert.equal((await gradeBoxes([model(answer)], [answer], { variants })).answer, answer);
+  }
+});
+
+test('takes 屆 for 屆, though the network hardly tells it from 届', async () => {
+  let accepted = 0;
+  for (let seed = 1; seed <= 20; seed++) {
+    if ((await gradeBoxes([untidy('屆', seed, 2)], ['屆'], { mistake: '届' })).answer) accepted++;
+    assert.equal((await gradeBoxes([untidy('届', seed, 2)], ['屆'], { mistake: '届' })).answer, null);
+  }
+  assert.ok(accepted >= 18, `accepted ${accepted} of 20`);
+});
+
+test('ignores a stray tap', async () => {
+  for (const [kanji, lines] of Object.entries(handwriting)) {
+    const [xs, ys] = [lines.flat().map(([x]) => x), lines.flat().map(([, y]) => y)];
+    const [right, bottom] = [Math.max(...xs), Math.max(...ys)];
+    const tap: Line = [[right + (right - Math.min(...xs)) * 0.6, bottom + (bottom - Math.min(...ys)) * 0.3]];
+    assert.equal((await gradeBoxes([[...lines, tap]], [kanji])).answer, kanji);
+  }
+});
+
+test('says what was written, not what it is near', async () => {
+  const result = await gradeBoxes([untidy('神', 2, 3)], ['\ufa19'], { mistake: '神' });
+  assert.deepEqual(result, { answer: null, readAs: '神' });
+});
+
+test('is quick about endless scribbles', async () => {
+  const zigzag = Array.from({ length: 50_000 }, (_, i): [number, number] => [i % 2, i % 2]);
+  const start = performance.now();
+  await gradeBoxes([[zigzag]], ['遅']);
+  assert.ok(performance.now() - start < 1000);
+});
+
 test('reads kanji the network does not know', async () => {
   // It takes 簞 for 篳 and 搔 for 掻, whatever the writing is like.
   for (const kanji of '簞搔頰鷗囊') {

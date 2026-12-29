@@ -139,8 +139,8 @@ Neither the network nor the recordings for the benchmark are part of this projec
 
 ## Handwriting recognition
 
-An answer counts if the network finds it about as likely as its best guess, and its
-shape is not much further from the writing than the best guess's shape. The network
+An answer counts if the network finds it about as likely as its best guess, and if
+no other likely kanji has a shape that is much closer to the writing. The network
 doesn't know 々 and a few hundred rare kanji. For those, only the shape decides.
 
 `npm run benchmark` measures this with real handwriting, from the

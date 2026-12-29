@@ -5,9 +5,7 @@ import type { Line } from './recognise.ts';
 
 /** What the network makes of one box. */
 export interface Reading {
-  /** The kanji it looks most like, of those the network knows. */
-  best: string;
-  /** The same, followed by the next most likely ones. */
+  /** The most likely kanji first, of those the network knows. */
   closest(count: number): string[];
   /** Higher is more likely. Only the difference between two kanji means anything. */
   score(kanji: string): number | undefined;
@@ -37,14 +35,10 @@ export async function loadReader(folder: URL): Promise<Read | null> {
     const { linear_1: output } = await session.run({ image }, ['linear_1']);
     const raw = output!.data as Float32Array;
     const scores = new Map<string, number>();
-    let best = usual(classes[0]!.kanji);
     for (const { kanji, index } of classes) {
-      const score = Math.max(raw[index]!, scores.get(kanji) ?? -Infinity);
-      scores.set(kanji, score);
-      if (score > scores.get(best)!) best = kanji;
+      scores.set(kanji, Math.max(raw[index]!, scores.get(kanji) ?? -Infinity));
     }
     return {
-      best,
       closest: (count) =>
         [...scores]
           .sort((a, b) => b[1] - a[1])
