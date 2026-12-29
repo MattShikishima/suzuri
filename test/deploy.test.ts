@@ -116,15 +116,13 @@ test('deploys, and goes back when a release does not work', { timeout: 30_000 },
   assert.equal(current(), `releases/${commit}-5`);
   assert.ok(!calls().includes('sleep 5'));
 
-  // Six are there now. The one that did not work goes first, though it isn't the oldest.
+  // Six are there now. The two that never worked count as the oldest, so one of them goes.
   assert.equal(run('scripts/deploy.sh').status, 0);
-  const kept = [commit, ...[2, 4, 5, 6].map((n) => `${commit}-${n}`)];
-  assert.deepEqual(readdirSync(join(server, 'releases')).sort(), kept);
-
-  // By hand, back to the first.
   const list = run(join(server, 'current/infra/switch.sh'));
   assert.equal(list.status, 1);
-  assert.match(list.output, new RegExp(`newest first:\n${commit}-6\n`));
+  assert.match(list.output, new RegExp(`newest first:\n${commit}-6\n${commit}-5\n${commit}-2\n${commit}\n${commit}-3\n$`));
+
+  // By hand, back to the first.
   assert.equal(run(join(server, 'current/infra/switch.sh'), commit).status, 0);
   assert.equal(current(), `releases/${commit}`);
 });

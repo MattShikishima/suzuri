@@ -27,7 +27,9 @@ echo "$release" > "$folder/version"
 
 echo "Sending release $release"
 there=/srv/suzuri/releases/$release
-# The quiz has a user of its own there, who must be able to read everything.
+# The quiz has a user of its own there, who must be able to read everything. Until the
+# release has worked, it counts as the oldest, so that it can't push out one that has.
 tar cz --mode=a+rX -C "$folder" . |
-  ssh suzuri "{ tar xz -C $there && cd $there && npm ci --omit=dev --ignore-scripts; } || { rm -r $there; exit 1; }"
+  ssh suzuri "{ tar xz -C $there && cd $there && npm ci --omit=dev --ignore-scripts && touch -d @0 .; } ||
+    { rm -r $there; exit 1; }"
 ssh -o ServerAliveInterval=30 suzuri "$there/infra/switch.sh $release ${1:-}"
