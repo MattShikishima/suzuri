@@ -23,9 +23,17 @@ const lines = [...NEEDED, ...OPTIONAL].filter((name) => found[name]).map((name) 
 });
 
 // Through standard input, because everyone on a machine can see the arguments of its programs.
-const save = 'umask 077 && cat > /etc/suzuri/env.new && mv /etc/suzuri/env.new /etc/suzuri/env';
-execFileSync('ssh', ['suzuri', `doas sh -c '${save} && systemctl try-restart suzuri'`], {
-  input: lines.join(''),
+// If the connection ends too early, the last line is missing, and the old file stays.
+const save = [
+  'settings=$(cat)',
+  'echo "$settings" | grep -qx "# complete"',
+  'umask 077',
+  'echo "$settings" > /etc/suzuri/env.new',
+  'mv /etc/suzuri/env.new /etc/suzuri/env',
+  'systemctl try-restart suzuri',
+].join(' && ');
+execFileSync('ssh', ['suzuri', `doas sh -c '${save}'`], {
+  input: `${lines.join('')}# complete\n`,
   stdio: ['pipe', 'inherit', 'inherit'],
 });
 console.log(`Saved ${lines.length} settings from ${path} on the server.`);

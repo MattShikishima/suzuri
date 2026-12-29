@@ -184,7 +184,7 @@ test('sends only the credentials, and never shows them', (t) => {
   const sent = send();
   assert.equal(sent.status, 0, sent.output);
   const saved = readFileSync(join(server, 'env'), 'utf8');
-  assert.equal(saved, 'VITE_DISCORD_CLIENT_ID=12\nDISCORD_CLIENT_SECRET=s3cr-et\nDISCORD_TOKEN=t0k.en_\n');
+  assert.equal(saved, 'VITE_DISCORD_CLIENT_ID=12\nDISCORD_CLIENT_SECRET=s3cr-et\nDISCORD_TOKEN=t0k.en_\n# complete\n');
   assert.equal(statSync(join(server, 'env')).mode & 0o777, 0o600);
   const log = calls();
   assert.equal(log.at(-1), 'systemctl try-restart suzuri');
@@ -198,11 +198,15 @@ test('sends only the credentials, and never shows them', (t) => {
     assert.doesNotMatch(output, /s3cr|t0k/);
   }
   writeFileSync(file, secrets);
-  writeFileSync(join(pc, '../bin/ssh'), '#!/bin/bash\nexit 255\n');
-  const failed = send();
-  assert.equal(failed.status, 1);
-  assert.doesNotMatch(failed.output, /s3cr|t0k/);
-  assert.equal(readFileSync(join(server, 'env'), 'utf8'), saved);
+  // The connection ends too early.
+  for (const bytes of [0, 40]) {
+    writeFileSync(join(pc, '../bin/ssh'), `#!/bin/bash\nshift; head -c ${bytes} | bash -c "$*"\nexit 255\n`);
+    const { status, output } = send();
+    assert.equal(status, 1);
+    assert.doesNotMatch(output, /s3cr|t0k/);
+    assert.equal(readFileSync(join(server, 'env'), 'utf8'), saved);
+    assert.ok(!calls().includes('systemctl try-restart suzuri'));
+  }
 });
 
 test('updates Caddy and restarts for updates in the morning, but not during a quiz', async (t) => {
