@@ -1,8 +1,8 @@
-# 書き取り quiz
+# Suzuri
 
-A Discord quiz in the style of Kotoba, but for writing kanji by hand. Everyone
-in the channel gets the same 漢検-style 書き取り question on a shared canvas (a
-Discord Activity), and the bot posts the scores.
+Suzuri (硯, inkstone) is a Discord quiz bot in the style of Kotoba, but for
+writing kanji by hand. Everyone in the channel gets the same 漢検-style 書き取り
+question on a shared canvas (a Discord Activity), and the bot posts the scores.
 
 ## How a game works
 
