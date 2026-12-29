@@ -1,0 +1,6 @@
+[Unit]
+Description=Restart what an update has replaced
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/suzuri-daily

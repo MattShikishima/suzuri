@@ -1,0 +1,52 @@
+[Unit]
+Description=Suzuri
+Wants=network-online.target
+After=network-online.target
+# Never give up. The growing delay below is limit enough.
+StartLimitIntervalSec=0
+
+[Service]
+User=suzuri
+WorkingDirectory=/srv/suzuri/current
+ExecStart=/usr/bin/node server/index.ts
+Environment=HOST=127.0.0.1
+EnvironmentFile=/etc/suzuri/env
+StateDirectory=suzuri
+# It uses about 300 MB.
+MemoryMax=800M
+# It ends the running quizzes and posts their scores first.
+TimeoutStopSec=30
+
+# Discord allows 1,000 logins a day. At most one every 2 minutes makes 720.
+Restart=always
+RestartSec=2
+RestartSteps=6
+RestartMaxDelaySec=2min
+
+# It only needs the network, its own files and StateDirectory. V8 writes machine
+# code while it runs, so MemoryDenyWriteExecute can't be on.
+CapabilityBoundingSet=
+NoNewPrivileges=true
+UMask=0077
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectProc=invisible
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @pkey
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,8 @@
+[Unit]
+Description=Restart what an update has replaced, early in the morning
+
+[Timer]
+OnCalendar=*-*-* 05:00
+
+[Install]
+WantedBy=timers.target

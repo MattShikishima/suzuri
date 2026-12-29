@@ -1,0 +1,10 @@
+{$SUZURI_HOST} {
+	encode zstd gzip
+	respond /healthz 404
+	reverse_proxy 127.0.0.1:5173 {
+		# Hold new requests while the quiz restarts.
+		lb_try_duration 20s
+		# Reloading this file would close the open canvases.
+		stream_close_delay 8h
+	}
+}
