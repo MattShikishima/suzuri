@@ -59,12 +59,15 @@ export function startWeb(options: WebOptions): Server {
 
   const server = createServer((request, response) => {
     // Not new URL(), which throws for paths such as //.
-    const file = files.get(request.url!.split('?', 1)[0]!);
+    const path = request.url!.split('?', 1)[0]!;
+    const file = files.get(path);
     if (!file || (request.method !== 'GET' && request.method !== 'HEAD')) {
       response.writeHead(404).end('Not found');
       return;
     }
-    response.writeHead(200, { 'content-type': file.type, 'cache-control': 'no-cache' });
+    // Vite puts a hash of the content in the names of these.
+    const cache = path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache';
+    response.writeHead(200, { 'content-type': file.type, 'cache-control': cache });
     response.end(request.method === 'HEAD' ? undefined : file.body);
   });
 

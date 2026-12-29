@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { connect as openSocket, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +13,8 @@ import { startWeb, type WebOptions } from '../server/web.ts';
 async function start(t: TestContext, options: Partial<WebOptions> = {}): Promise<number> {
   const site = mkdtempSync(join(tmpdir(), 'kakitori-'));
   writeFileSync(join(site, 'index.html'), 'page');
+  mkdirSync(join(site, 'assets'));
+  writeFileSync(join(site, 'assets/index-BqXk1a2b.js'), 'script');
   const server = startWeb({
     site,
     questions: () => [{ before: '', reading: 'アイクチ', after: 'に鍔', answers: ['匕首'], meaning: '意味' }],
@@ -62,6 +64,13 @@ test('serves only the built page', async (t) => {
   for (const path of ['/.env', '/%2e%2e/.env', '/data/kanji.json', '/data/decks/%E5%9B%BD%E5%AD%97.json', '/server/index.ts']) {
     assert.equal(await status(path), 404, path);
   }
+});
+
+test('lets browsers keep the hashed files, but not the page', async (t) => {
+  const port = await start(t);
+  const cache = async (path: string) => (await fetch(`http://127.0.0.1:${port}${path}`)).headers.get('cache-control');
+  assert.equal(await cache('/'), 'no-cache');
+  assert.equal(await cache('/assets/index-BqXk1a2b.js'), 'public, max-age=31536000, immutable');
 });
 
 test('survives paths that are not valid URLs', async (t) => {
