@@ -203,15 +203,18 @@ function showPlayers({ phase, players }: GameView): void {
 function describe(phase: GameView['phase'], player: PlayerView): string {
   if (!player.connected) return 'away';
   if (phase === 'question') return player.status;
-  if (phase === 'reveal') return player.status === 'correct' ? 'correct' : player.ready ? 'ready' : '';
-  return '';
+  if (phase !== 'reveal') return '';
+  if (player.status === 'correct') return 'correct';
+  // Their card may be out of view.
+  if (player.appealing) return 'asks for the point';
+  return player.ready ? 'ready' : '';
 }
 
 function showMainButton({ phase, players }: GameView, me: PlayerView | undefined): void {
   const present = players.filter((player) => player.connected);
   if (phase === 'question') main.textContent = 'Submit';
   else if (phase === 'reveal') {
-    const ready = present.filter((player) => player.ready).length;
+    const ready = present.filter((player) => player.ready && !player.appealing).length;
     main.textContent = present.length > 1 ? `Next (${ready}/${present.length})` : 'Next';
   } else main.textContent = phase === 'over' ? 'Play again' : 'Start';
   main.disabled =

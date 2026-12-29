@@ -37,3 +37,30 @@ test('keeps the buttons and the scores in view', async (t) => {
   for (const selector of ['#players', '#main', '#writing button']) assert.ok(await inView(selector), selector);
   assert.deepEqual(problems, []);
 });
+
+test('keeps the row above the drawings on one line, however long the name', async (t) => {
+  const { open } = await startQuiz(t, { deck });
+  const aki = await open('Aki');
+  await aki.see('#players', 'Aki');
+  const player = await open('Alexander the Great of Macedon');
+  await aki.see('#players', 'Alexander');
+  await aki.click('#main');
+  await player.see('#main', 'Submit');
+  await player.write('一二');
+  await player.click('#main');
+  await player.see('#result', 'Not quite');
+  await player.click('#give-up');
+  await aki.click('#give-up');
+  await player.click('#writing button:visible');
+  const note = player.quiz.locator('#writing span');
+  await note.waitFor();
+  for (const [width, height] of [[1540, 690], [390, 800]] as const) {
+    await player.page.setViewportSize({ width, height });
+    const { bottom, drawings } = await note.evaluate((element) => ({
+      bottom: element.getBoundingClientRect().bottom,
+      drawings: element.parentElement!.querySelector('div')!.getBoundingClientRect().top,
+    }));
+    assert.ok(bottom <= drawings, `${width}x${height}`);
+    assert.ok(await player.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}x${height}`);
+  }
+});
