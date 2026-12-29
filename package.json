@@ -15,7 +15,10 @@
     "test": "node --test test/*.test.ts",
     "test:e2e": "node --test test/e2e/*.test.ts",
     "import-anki": "node scripts/import-anki.ts",
-    "start": "vite build && node --env-file=.env server/index.ts"
+    "start": "vite build && node --env-file=.env server/index.ts",
+    "start:dev": "vite build && node --env-file=.env.dev server/index.ts",
+    "deploy": "scripts/deploy.sh",
+    "set-credentials": "node scripts/set-credentials.ts"
   },
   "dependencies": {
     "@discord/embedded-app-sdk": "^2.5.0",
