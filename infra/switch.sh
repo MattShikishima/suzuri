@@ -10,6 +10,12 @@ if [[ -z $release || ! -d releases/$release ]]; then
   ls -t releases >&2
   exit 1
 fi
+# Two at once would undo each other's work. The lock ends with this script.
+exec 9< releases
+if ! flock --nonblock 9; then
+  echo 'Another deploy is still running on the server. Try again later.' >&2
+  exit 1
+fi
 
 health() {
   curl -s --max-time 2 "$@" http://127.0.0.1:5173/healthz
@@ -39,8 +45,11 @@ if [[ ${2:-} != --now ]] && quiz_running; then
   echo 'Waiting up to 10 minutes for the running quiz to end. Use --now to end it.'
   for ((i = 0; i < 120; i++)); do
     sleep 5
+    # Only when it prints something does this script notice that the PC has gone.
+    echo -n .
     quiz_running || break
   done
+  echo
   if ((i == 120)); then
     echo 'The quiz is still running, so nothing was changed.' >&2
     exit 1

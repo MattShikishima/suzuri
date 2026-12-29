@@ -129,6 +129,25 @@ test('deploys, and goes back when a release does not work', { timeout: 30_000 },
   assert.equal(current(), `releases/${commit}`);
 });
 
+test('starts nothing for a cancelled deploy, and only one release at a time', { timeout: 20_000 }, (t) => {
+  const { pc, server, commit, run, current } = setUp(t);
+  for (let i = 0; i < 2; i++) assert.equal(run('scripts/deploy.sh').status, 0);
+  const script = join(server, 'current/infra/switch.sh');
+
+  // The other end is gone after the first line, and the quiz ends a while later.
+  writeFileSync(join(server, 'quiz'), '100');
+  run('bash', '-c', `${script} ${commit} | head -n 1`);
+  assert.equal(current(), `releases/${commit}-2`);
+
+  // While one waits, another one doesn't want to.
+  writeFileSync(join(server, 'quiz'), '1');
+  const other = `${script} ${commit}-2 --now &> "$SERVER/other"; rm -f "$SERVER/quiz"`;
+  writeFileSync(join(pc, '../bin/sleep'), `#!/bin/bash\n${other}\n`);
+  assert.equal(run(script, commit).status, 0);
+  assert.match(readFileSync(join(server, 'other'), 'utf8'), /^Another deploy is still running/);
+  assert.equal(current(), `releases/${commit}`);
+});
+
 test('stops the quiz when the very first release does not work', { timeout: 10_000 }, (t) => {
   const { server, commit, run, calls, current } = setUp(t);
   writeFileSync(join(server, `broken-${commit}`), '');
