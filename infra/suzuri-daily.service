@@ -1,5 +1,5 @@
 [Unit]
-Description=Restart what an update has replaced
+Description=Update Caddy, and restart what updates have replaced
 
 [Service]
 Type=oneshot

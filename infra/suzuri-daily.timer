@@ -1,5 +1,5 @@
 [Unit]
-Description=Restart what an update has replaced, early in the morning
+Description=Update Caddy, and restart what updates have replaced, early in the morning
 
 [Timer]
 OnCalendar=*-*-* 05:00

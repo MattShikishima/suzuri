@@ -19,6 +19,7 @@ const STAND_INS = {
       stop) rm "$SERVER/running" ;;
       show) cat "$SERVER/pid" ;;
     esac`,
+  'apt-get': '',
   journalctl: 'echo "the log of $(cat "$SERVER/running")"',
   sleep: `left=$(cat "$SERVER/quiz" 2>/dev/null) || exit 0
     if ((left > 1)); then echo $((left - 1)) > "$SERVER/quiz"; else rm "$SERVER/quiz"; fi`,
@@ -187,11 +188,11 @@ test('sends only the credentials, and never shows them', (t) => {
   assert.equal(readFileSync(join(server, 'env'), 'utf8'), saved);
 });
 
-test('restarts in the morning only for an update, and not during a quiz', async (t) => {
+test('updates Caddy and restarts for updates in the morning, but not during a quiz', async (t) => {
   const { pc, server, run, calls } = setUp(t);
   const daily = () => {
     assert.equal(run('infra/daily.sh').status, 0);
-    return calls().filter((call) => /^systemctl re/.test(call));
+    return calls().filter((call) => /^(systemctl re|apt-get)/.test(call));
   };
   // A program that an update replaces while it runs.
   const program = join(server, 'node');
@@ -210,11 +211,14 @@ test('restarts in the morning only for an update, and not during a quiz', async 
   writeFileSync(join(server, 'quiz'), '1');
   assert.deepEqual(daily(), [], 'a quiz');
   rmSync(join(server, 'quiz'));
-  assert.deepEqual(daily(), ['systemctl reboot']);
+  const caddy = 'apt-get install -y --only-upgrade caddy';
+  assert.deepEqual(daily(), [caddy, 'systemctl reboot']);
   rmSync(join(server, 'reboot-required'));
-  assert.deepEqual(daily(), []);
+  assert.deepEqual(daily(), [caddy]);
   copy();
   renameSync(`${program}.new`, program);
+  // Without the update of Caddy, the rest still happens.
+  writeFileSync(join(pc, '../bin/apt-get'), '#!/bin/bash\nexit 100\n');
   assert.deepEqual(daily(), ['systemctl restart suzuri']);
 });
 
