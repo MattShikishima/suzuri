@@ -85,8 +85,10 @@ the 新字体 by about one stroke are left out; the list is `TOO_SIMILAR` in
 `scripts/parse-note.ts`.
 
 For 書き取り, only the kanji are asked for, and the okurigana stay in the sentence.
-Words with kana between their kanji, such as 繰り返す, are left out. Other spellings
-that are just as right, such as 夕陽 for 夕日, are listed in `scripts/spellings.ts`.
+Words with kana between their kanji, such as 繰り返す, are left out. If the sentence
+repeats the answer, it shows 〇 there. Sentences of more than 100 characters lose their
+start or end. Other spellings that are just as right, such as 夕陽 for 夕日, are listed
+in `scripts/spellings.ts`.
 
 `data/decks` is in `.gitignore` because the meanings quote dictionaries. Players
 only receive a question's answer and meaning once it is over, apart from the

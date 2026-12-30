@@ -101,8 +101,9 @@ function parseKyujitai(field: Field): Question | [] | null {
 function underlined(html: string): [before: string, inside: string | undefined, after: string] {
   const text = plain(
     html
-      .replace(/<\/?div>/g, '<br>')
-      // One word can have two underlines next to each other.
+      .replace(/<\/?div\b[^>]*>/g, '<br>')
+      .replace(/<(?!\/?u>|br\b)[^>]*>/g, '')
+      // One word can have several underlines next to each other.
       .replace(/<\/u>(\s*)<u>/g, '$1')
       .replace(/<\/?u>/g, '\0'),
   );
@@ -150,32 +151,31 @@ function parseWriting(field: Field): Question | null {
   const usual = align(word, reading);
 
   // The back has the word as it is used here. If it is in kana there as well, the word itself will do.
-  let found = /\p{Script=Han}/u.test(back[1] ?? '') ? align(back[1]!, asked) : usual;
-  let [before, after] = [front[0], front[2]];
-  if (found && asked.startsWith(found.lead + found.gap)) {
-    after = asked.slice(found.lead.length + found.gap.length) + after;
-  } else {
-    // Some fronts have the dictionary form, which doesn't fit the sentence. The back does.
-    if (!usual || !back[1]?.startsWith(usual.lead + usual.kanji)) return null;
-    found = usual;
-    before = back[0];
-    after = back[1].slice(usual.lead.length + usual.kanji.length) + back[2];
-    // The other kanji would be shown, but not how they are read.
-    if (/^\P{Script=Han}*\p{Script=Han}/u.test(back[1].slice(usual.lead.length + usual.kanji.length))) return null;
-  }
+  const inKanji = /\p{Script=Han}/u.test(back[1] ?? '');
+  const here = inKanji ? align(back[1]!, asked) : null;
+  const found = here ?? usual;
+  if (!found) return null;
   const { lead, kanji, gap } = found;
+  // Some fronts have the dictionary form, which doesn't fit the sentence. The back does.
+  const sides = here ? [[front, gap]] : inKanji ? [[back, kanji]] : [[back, gap], [front, gap]];
+  const [side, part] = (sides as [typeof front, string][]).find(([text, part]) => text[1]?.startsWith(lead + part)) ?? [];
+  if (!side) return null;
+  const tail = side[1]!.slice((lead + part).length);
+  // It would show other kanji of the word.
+  if (/\p{Script=Han}/u.test(tail)) return null;
   // The word can be longer than what is underlined, or the other way round.
   const own = word.replace(/\P{Script=Han}/gu, '');
   if (!own || (!own.includes(kanji) && !kanji.includes(own))) return null;
 
-  [before, after] = shorten(before + lead, after);
+  let [before, after] = shorten(side[0] + lead, tail + side[2]);
   // Hide the answer where the sentence repeats it. A single kanji could be read in another way there.
   if (length(kanji) === 1 && (before + after).includes(kanji)) return null;
   [before, after] = [before, after].map((text) => text.replaceAll(kanji, '〇'.repeat(length(kanji)))) as [string, string];
 
   const note = plain(field('Disambiguation'))
     .replace(/(?<![^\s・、])[xX☓✕](?=\S)/gu, '×')
-    .replace(/\p{Script=Han}/gu, (character) => (kanji.includes(character) ? '〇' : character));
+    // Terms such as 書換 and 新字体 are not about the answer, even if it has the same kanji.
+    .replace(/書換|[新旧正俗略国]字体?|\p{Script=Han}/gu, (part) => (kanji.includes(part) ? '〇' : part));
   return {
     before,
     reading: gap,

@@ -174,6 +174,21 @@ test('understands the ways in which notes underline a word', () => {
     'only in kana',
   );
   assert.deepEqual(
+    ask({ SentenceFront: 'よく<u>しらべる</u>ください', SentenceBack: 'よく<u>しらべて</u>ください' }),
+    ['よく', 'しら', 'べてください', '調'],
+    'only in kana, and in its dictionary form on the front',
+  );
+  assert.deepEqual(
+    ask({
+      Kanji: '調<span>査</span>',
+      Kana: '<span>ちょう</span>さ',
+      SentenceFront: '<u>ちょうさ</u>する',
+      SentenceBack: '<span style="text-align: center;"><u>調</u></span><u>査</u>する',
+    }),
+    ['', 'ちょうさ', 'する', '調査'],
+    'with formatting in between',
+  );
+  assert.deepEqual(
     ask({ SentenceFront: 'よく<u>しらべる</u>ください', SentenceBack: 'よく<u>調べて</u>ください' }),
     ['よく', 'しら', 'べてください', '調'],
     'in its dictionary form where that is wrong',
