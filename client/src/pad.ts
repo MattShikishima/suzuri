@@ -14,90 +14,49 @@ export type Stroke = Point[];
 /** The size of a kanji in KanjiVG. */
 const MODEL_SIZE = 109;
 
-/** A square writing area that records strokes in order. */
-export class Pad {
-  readonly strokes: Stroke[] = [];
-  /** Called when a stroke is finished. */
-  onStroke: () => void = () => {};
+/** How near the eraser must come to a stroke, in parts of the canvas. */
+const ERASER_REACH = 0.025;
 
-  readonly #canvas: HTMLCanvasElement;
+/** Whether a stroke passes within the eraser's reach of a point. */
+function isOn(stroke: Stroke, { x, y }: { x: number; y: number }): boolean {
+  return stroke.some((to, i) => {
+    const from = stroke[Math.max(0, i - 1)]!;
+    const [dx, dy] = [to.x - from.x, to.y - from.y];
+    const along = ((x - from.x) * dx + (y - from.y) * dy) / (dx * dx + dy * dy || 1);
+    const nearest = Math.min(1, Math.max(0, along));
+    return Math.hypot(from.x + nearest * dx - x, from.y + nearest * dy - y) < ERASER_REACH;
+  });
+}
+
+/** A square area that shows strokes. Boxes decides what is written in it. */
+export class Pad {
+  readonly canvas: HTMLCanvasElement;
+  /** Call draw() after changing them. */
+  strokes: Stroke[] = [];
+
   readonly #ctx: CanvasRenderingContext2D;
-  #active: { pointerId: number; stroke: Stroke } | null = null;
-  #enabled = true;
   #frame = 0;
   #guide: FlatStroke[] = [];
 
   constructor(canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('This browser has no 2D canvas');
-    this.#canvas = canvas;
+    this.canvas = canvas;
     this.#ctx = ctx;
-
-    canvas.addEventListener('pointerdown', (e) => this.#start(e));
-    canvas.addEventListener('pointermove', (e) => this.#move(e));
-    canvas.addEventListener('pointerup', (e) => this.#end(e));
-    canvas.addEventListener('pointercancel', (e) => this.#end(e));
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     new ResizeObserver(() => this.#resize()).observe(canvas);
-  }
-
-  /** Turn off to keep the writing as it is. This ends a stroke that is still being written. */
-  set enabled(enabled: boolean) {
-    this.#enabled = enabled;
-    // The pen may go on moving once the box is hidden, where its place can't be measured.
-    if (!enabled) this.#finish();
   }
 
   /** Strokes to show under the writing, in the units of KanjiVG. They are not part of it. */
   set guide(strokes: FlatStroke[]) {
     this.#guide = strokes;
-    this.#draw();
+    this.draw();
   }
 
-  undo(): void {
-    if (this.#active || !this.strokes.pop()) return;
-    this.#draw();
-  }
-
-  clear(): void {
-    if (this.#active) return;
-    this.strokes.length = 0;
-    this.#draw();
-  }
-
-  #start(e: PointerEvent): void {
-    // Ignore side buttons, and a palm or second pointer during a stroke.
-    if (e.button !== 0 || this.#active || !this.#enabled) return;
-    e.preventDefault();
-    this.#canvas.setPointerCapture(e.pointerId);
-    const stroke: Stroke = [this.#point(e)];
-    this.#active = { pointerId: e.pointerId, stroke };
-    this.strokes.push(stroke);
-    this.#draw();
-  }
-
-  #move(e: PointerEvent): void {
-    if (e.pointerId !== this.#active?.pointerId) return;
-    // Tablets report faster than the screen refreshes; keep every sample.
-    const samples = e.getCoalescedEvents?.() ?? [];
-    for (const sample of samples.length ? samples : [e]) {
-      this.#active.stroke.push(this.#point(sample));
-    }
-    this.#draw();
-  }
-
-  #end(e: PointerEvent): void {
-    if (e.pointerId === this.#active?.pointerId) this.#finish();
-  }
-
-  #finish(): void {
-    if (!this.#active) return;
-    this.#active = null;
-    this.onStroke();
-  }
-
-  #point(e: PointerEvent): Point {
-    const box = this.#canvas.getBoundingClientRect();
+  /** Where the pointer is, or null while the canvas is hidden and so has no size. */
+  locate(e: PointerEvent): Point | null {
+    const box = this.canvas.getBoundingClientRect();
+    if (!box.width) return null;
     return {
       x: (e.clientX - box.left) / box.width,
       y: (e.clientY - box.top) / box.height,
@@ -106,14 +65,26 @@ export class Pad {
     };
   }
 
-  #resize(): void {
-    const size = Math.round(this.#canvas.clientWidth * devicePixelRatio);
-    this.#canvas.width = size;
-    this.#canvas.height = size;
-    this.#draw();
+  /** The strokes that an eraser leaves on its way from one point to another. */
+  without(from: Point, to: Point): Stroke[] {
+    // Close enough together that no line fits between them.
+    const steps = Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / ERASER_REACH);
+    const way = Array.from({ length: steps + 1 }, (_, i) => {
+      const part = i / (steps || 1);
+      return { x: from.x + part * (to.x - from.x), y: from.y + part * (to.y - from.y) };
+    });
+    return this.strokes.filter((stroke) => !way.some((point) => isOn(stroke, point)));
   }
 
-  #draw(): void {
+  #resize(): void {
+    const size = Math.round(this.canvas.clientWidth * devicePixelRatio);
+    this.canvas.width = size;
+    this.canvas.height = size;
+    this.draw();
+  }
+
+  /** Show the strokes as they are now, with the next picture on the screen. */
+  draw(): void {
     if (this.#frame) return;
     this.#frame = requestAnimationFrame(() => {
       this.#frame = 0;
@@ -123,7 +94,7 @@ export class Pad {
 
   #render(): void {
     const ctx = this.#ctx;
-    const size = this.#canvas.width;
+    const size = this.canvas.width;
     ctx.clearRect(0, 0, size, size);
 
     // Dashed centre lines, as on 原稿用紙 practice sheets.
@@ -159,10 +130,7 @@ export class Pad {
         // gradually, in short steps, so the line swells instead of stepping.
         const [toX, toY] = [point.x * size, point.y * size];
         const toPressure = pressure + (point.pressure - pressure) * 0.4;
-        const length = Math.hypot(toX - x, toY - y);
-        // A point outside of any size would take forever to reach.
-        if (!Number.isFinite(length)) continue;
-        const steps = Math.max(1, Math.ceil(length / (size / 200)));
+        const steps = Math.max(1, Math.ceil(Math.hypot(toX - x, toY - y) / (size / 200)));
         const [stepX, stepY] = [(toX - x) / steps, (toY - y) / steps];
         const stepPressure = (toPressure - pressure) / steps;
         for (let step = 0; step < steps; step++) {

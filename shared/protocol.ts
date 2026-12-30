@@ -51,7 +51,7 @@ export interface GameView {
   next: Settings | null;
   /** Counts up from 1, also from one game to the next, so no two questions share it. */
   number: number;
-  /** Milliseconds until the phase ends by itself. */
+  /** Milliseconds until the phase ends by itself, or null if there is no hurry. */
   remaining: number | null;
   prompt: { before: string; reading: string; after: string; choices?: string } | null;
   /** Only sent once the question is over. */
@@ -63,6 +63,8 @@ export interface GameView {
 export interface Writing {
   id: string;
   boxes: FlatStroke[][];
+  /** One character for each box, as in a grade. */
+  readAs: string;
 }
 
 /** The strokes that one player may see during question `number`, kanji by kanji, in the units of KanjiVG. */
@@ -83,6 +85,8 @@ export type ToServer =
   | { type: 'start' }
   | { type: 'end' }
   | { type: 'submit'; number: number; boxes: FlatStroke[][] }
+  /** The reply to `time up`: writing that was not submitted yet, or no boxes if there is none. */
+  | { type: 'last'; number: number; boxes: FlatStroke[][] }
   | { type: 'hint'; number: number }
   | { type: 'give up'; number: number }
   | { type: 'ready'; number: number }
@@ -93,7 +97,10 @@ export type ToServer =
 export type ToClient =
   | { type: 'welcome'; session: string; you: string }
   | { type: 'rejected'; message: string }
+  /** `readAs` has one character for each box that was sent, ？ if it can't be read. */
   | { type: 'graded'; number: number; answer: string | null; readAs: string }
+  /** Nobody can write any more. The answer follows once everyone has sent their `last`. */
+  | { type: 'time up'; number: number }
   | ({ type: 'hint' } & Hint)
   /** Everyone's writing. Sent once when a question ends, just before the game itself. */
   | { type: 'writing'; writing: Writing[] }

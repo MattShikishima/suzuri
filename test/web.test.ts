@@ -232,6 +232,41 @@ test('counts an answer that is followed at once by giving up', async (t) => {
   assert.equal(game.players[0]!.score, 1);
 });
 
+test('waits for unsent writing from everyone once the time is up', { timeout: 10_000 }, async (t) => {
+  let ids = 0;
+  const port = await start(t, {
+    settings: () => ({ deck: '諺', points: 5, seconds: -9.95 }),
+    identify: async () => ({ id: String(++ids), name: `Player ${ids}`, room: 'r', channelId: 'c' }),
+    grade: (boxes) => ({ answer: boxes[0]![0]![0] === 1 ? '匕首' : null, readAs: '匕' }),
+  });
+  const enter = async () => {
+    const player = await connect(t, port);
+    player.send({ type: 'join', code: 'good', instanceId: 'i' });
+    await player.wait('welcome');
+    return player;
+  };
+  const [aki, ben, chika] = [await enter(), await enter(), await enter()];
+  aki.send({ type: 'last', number: 1, boxes: [[[1, 1]]] });
+  aki.send({ type: 'start' });
+  aki.send({ type: 'last', number: 1, boxes: [[[1, 1]]] });
+  aki.send({ type: 'submit', number: 1, boxes: [[[0, 0]]] });
+  for (const player of [aki, ben, chika]) await player.wait('time up', ({ number }) => number === 1);
+  const phase = (player: typeof aki) => player.received.filter((message) => message.type === 'game').at(-1)!.game.phase;
+  // Straight after another answer, which would be too soon for an ordinary one.
+  aki.send({ type: 'last', number: 1, boxes: [[[1, 1]]] });
+  await aki.wait('graded', ({ answer }) => answer === '匕首');
+  assert.deepEqual(aki.received.filter(({ type }) => type === 'graded').length, 2, 'only the one that was asked for');
+  aki.send({ type: 'last', number: 1, boxes: [] });
+  ben.send({ type: 'last', number: 1, boxes: [] });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(phase(ben), 'question', 'Chika has not answered');
+  chika.socket.terminate();
+  const { game } = await ben.wait('game', ({ game }) => game.phase === 'reveal');
+  assert.deepEqual(game.players.map(({ status }) => status), ['correct', 'writing', 'writing']);
+  const { writing } = await ben.wait('writing');
+  assert.deepEqual(writing, [{ id: '1', boxes: [[[1, 1]]], readAs: '匕' }]);
+});
+
 test('lets a player go on after the network fails', async (t) => {
   t.mock.method(console, 'error', () => {});
   let broken = true;

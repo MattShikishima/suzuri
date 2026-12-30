@@ -21,7 +21,8 @@ test('two players play a whole game', async (t) => {
   await aki.see('#result', `Correct! ${word}`);
   assert.ok(await aki.quiz.locator('#undo').isDisabled(), 'nothing left to write');
   await ben.see('#players', /Aki\s*correct/);
-  await ben.see('#result', 'Not quite');
+  await ben.see('#result', 'Aki has it! 15 seconds left.');
+  await ben.see('.box .read', 'read as 一');
   await ben.see('#clock', /^1[0-5]$/);
 
   await ben.click('#give-up');

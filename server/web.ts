@@ -54,6 +54,8 @@ interface Room {
   sockets: Map<WebSocket, string>;
   /** When each player may submit again. */
   freeAt: Map<string, number>;
+  /** Connections that have yet to send what was written when the time ran out. */
+  owing: Set<WebSocket>;
 }
 
 const TYPES: Record<string, string> = {
@@ -116,6 +118,11 @@ export function startWeb(options: WebOptions): Web {
       ...options,
       settings: () => options.settings(channelId),
       onChange: () => sendAll({ type: 'game', game: room.game.view() }),
+      onTimeUp: (number) => {
+        room.owing = new Set(sockets.keys());
+        sendAll({ type: 'time up', number });
+        if (!sockets.size) game.finish(number);
+      },
       onReveal: (writing) => sendAll({ type: 'writing', writing }),
       onOver: (summary) => {
         const post: Promise<void> = options
@@ -129,7 +136,7 @@ export function startWeb(options: WebOptions): Web {
         for (const [session, identity] of sessions) if (identity.room === key) sessions.delete(session);
       },
     });
-    const room: Room = { game, channelId, sockets, freeAt: new Map() };
+    const room: Room = { game, channelId, sockets, freeAt: new Map(), owing: new Set() };
     rooms.set(key, room);
     return room;
   }
@@ -174,6 +181,19 @@ export function startWeb(options: WebOptions): Web {
       socket.close();
     }
 
+    async function submit({ id, room }: { id: string; room: Room }, number: number, boxes: FlatStroke[][]): Promise<void> {
+      // The network runs on this thread, so no timer can end the question
+      // meanwhile. If it ever moves elsewhere, note first when answers came.
+      const readings = await options.read(boxes);
+      const grade = room.game.submit(id, number, boxes, readings);
+      if (grade) send(socket, { type: 'graded', number, ...grade });
+    }
+
+    /** This connection owes nothing more. */
+    function settle(room: Room, number = room.game.number): void {
+      if (room.owing.delete(socket) && !room.owing.size) room.game.finish(number);
+    }
+
     async function handle(message: ToServer): Promise<void> {
       if (player) {
         const { id, room } = player;
@@ -194,13 +214,16 @@ export function startWeb(options: WebOptions): Web {
           if (Date.now() < (room.freeAt.get(id) ?? 0)) return;
           room.freeAt.set(id, Infinity);
           try {
-            // The network runs on this thread, so no timer can end the question
-            // meanwhile. If it ever moves elsewhere, note first when answers came.
-            const readings = await options.read(message.boxes);
-            const grade = room.game.submit(id, message.number, message.boxes, readings);
-            if (grade) send(socket, { type: 'graded', number: message.number, ...grade });
+            await submit(player, message.number, message.boxes);
           } finally {
             room.freeAt.set(id, Date.now() + SUBMIT_GAP);
+          }
+        } else if (message.type === 'last' && room.owing.has(socket)) {
+          // Only once for each question, so however soon after another answer.
+          try {
+            if (message.boxes.length) await submit(player, message.number, message.boxes);
+          } finally {
+            settle(room, message.number);
           }
         }
         return;
@@ -245,6 +268,7 @@ export function startWeb(options: WebOptions): Web {
       if (!player) return;
       const { id, room } = player;
       room.sockets.delete(socket);
+      settle(room);
       // The same person may still have it open on another device.
       if (![...room.sockets.values()].includes(id)) room.game.leave(id);
     });

@@ -18,8 +18,12 @@ import type { Reading } from './reader.ts';
 
 /** Time left for everyone else once somebody has the answer. */
 export const AFTER_FIRST = 15_000;
+/** How long to wait, once the time is up, for writing that nobody had submitted yet. */
+export const GRACE = 3000;
 /** How long the answer stays up, unless everyone presses Next. */
 export const REVEAL = 20_000;
+/** The same for someone who plays alone, and so keeps nobody waiting. */
+export const REVEAL_ALONE = 10 * 60_000;
 /** A game ends after this many questions in a row that nobody tried. */
 export const IDLE_LIMIT = 3;
 /** A game ends once everyone has been gone for this long. */
@@ -41,6 +45,8 @@ export interface GameOptions {
   grade: (boxes: FlatStroke[][], readings: Reading[], question: Question, shown: FlatStroke[][]) => Grade;
   strokes: (kanji: string) => FlatStroke[];
   onChange: () => void;
+  /** Nobody can write any more. Submit what they have within GRACE, then call finish(). */
+  onTimeUp: (number: number) => void;
   /** A question ended. Called just before onChange. */
   onReveal: (writing: Writing[]) => void;
   /**
@@ -75,7 +81,11 @@ export class Game {
   /** Everyone who has tried a question in this game. */
   #active = new Set<string>();
   /** What each player last submitted for the current question, as it came. */
-  #writing = new Map<string, FlatStroke[][]>();
+  #writing = new Map<string, Omit<Writing, 'id'>>();
+  /** The time is up, but some writing may still be on its way. */
+  #closing = false;
+  /** Whether the answer is up for as long as it is for someone alone. */
+  #noHurry = false;
   #deadline = 0;
   #timer: NodeJS.Timeout | undefined;
   #emptyTimer: NodeJS.Timeout | undefined;
@@ -96,7 +106,7 @@ export class Game {
   /** Everyone's writing, or null while it would give the answer away. */
   get writing(): Writing[] | null {
     if (this.#phase !== 'reveal') return null;
-    return [...this.#writing].map(([id, boxes]) => ({ id, boxes: compact(boxes) }));
+    return [...this.#writing].map(([id, { boxes, readAs }]) => ({ id, boxes: compact(boxes), readAs }));
   }
 
   join(id: string, name: string): void {
@@ -116,6 +126,7 @@ export class Game {
         connected: true,
       });
     }
+    this.#timeReveal();
     this.#options.onChange();
   }
 
@@ -126,8 +137,10 @@ export class Game {
     if (this.#phase === 'lobby') this.#players.delete(id);
     else Object.assign(player, { connected: false, appealing: false });
 
-    if (this.#present.length) this.#moveOnIfEveryoneIsDone();
-    else {
+    if (this.#present.length) {
+      this.#timeReveal();
+      this.#moveOnIfEveryoneIsDone();
+    } else {
       clearTimeout(this.#emptyTimer);
       this.#emptyTimer = setTimeout(() => {
         this.end();
@@ -179,6 +192,7 @@ export class Game {
   end(): void {
     if (!this.playing) return;
     this.#setTimer(null);
+    this.#closing = false;
     if (this.#phase === 'question' && this.#tried) this.#record();
     this.#phase = 'over';
     for (const player of this.#players.values()) player.appealing = false;
@@ -196,8 +210,8 @@ export class Game {
     const player = this.#writer(id, number);
     if (!player) return null;
     this.#try(id);
-    this.#writing.set(id, boxes);
     const grade = this.#options.grade(boxes, readings, this.#question!, this.#copyable(id, boxes));
+    this.#writing.set(id, { boxes, readAs: grade.readAs });
     if (grade.answer) {
       const first = ![...this.#players.values()].some((other) => other.status === 'correct');
       player.status = 'correct';
@@ -209,10 +223,15 @@ export class Game {
     return grade;
   }
 
+  /** Everything that players had written when the time ran out is graded. */
+  finish(number: number): void {
+    if (this.#closing && number === this.#number) this.#reveal();
+  }
+
   /** Show this player more of the answer. Returns null if they can't have another hint. */
   hint(id: string, number: number): Hint | null {
     const player = this.#writer(id, number);
-    if (!player || player.hints === MOST_HINTS) return null;
+    if (!player || this.#closing || player.hints === MOST_HINTS) return null;
     this.#try(id);
     player.hints++;
     this.#options.onChange();
@@ -249,7 +268,7 @@ export class Game {
     const player = this.#players.get(id);
     if (!player?.connected || this.#phase !== 'reveal' || number !== this.#number) return;
     if (player.status === 'correct' || player.appealed) return;
-    if (!fits(this.#writing.get(id) ?? [], this.#question!.answers)) return;
+    if (!fits(this.#writing.get(id)?.boxes ?? [], this.#question!.answers)) return;
     player.appealing = true;
     player.appealed = true;
     this.#moveOnIfEveryoneIsDone();
@@ -274,7 +293,7 @@ export class Game {
       settings: this.playing ? this.#settings : chosen,
       next: this.playing && !sameSettings(this.#settings, chosen) ? chosen : null,
       number: this.#number,
-      remaining: this.playing ? this.#remaining : null,
+      remaining: this.playing && !(this.#phase === 'reveal' && this.#noHurry) ? this.#remaining : null,
       prompt: question && {
         before: question.before,
         reading: question.reading,
@@ -298,6 +317,10 @@ export class Game {
 
   get settings(): Settings {
     return this.#settings;
+  }
+
+  get number(): number {
+    return this.#number;
   }
 
   #try(id: string): void {
@@ -344,13 +367,30 @@ export class Game {
     this.#options.onChange();
   }
 
+  #close(): void {
+    this.#closing = true;
+    this.#setTimer(GRACE);
+    this.#options.onTimeUp(this.#number);
+  }
+
   #reveal(): void {
     this.#phase = 'reveal';
+    this.#closing = false;
     this.#idle = this.#tried ? 0 : this.#idle + 1;
     this.#record();
+    this.#noHurry = false;
     this.#setTimer(REVEAL);
+    this.#timeReveal();
     this.#options.onReveal(this.writing!);
     this.#options.onChange();
+  }
+
+  /** Someone alone can take their time over the answer, until somebody else comes. */
+  #timeReveal(): void {
+    const alone = this.#present.length === 1;
+    if (this.#phase !== 'reveal' || alone === this.#noHurry) return;
+    this.#noHurry = alone;
+    this.#setTimer(alone ? REVEAL_ALONE : REVEAL);
   }
 
   /** Add the current question to the results. */
@@ -366,7 +406,7 @@ export class Game {
     player.appealing = false;
     player.score++;
     this.#asked.at(-1)!.solvedBy.push(player.id);
-    if (!player.hints) this.#options.onGranted(player.id, this.#question!, this.#writing.get(player.id)!);
+    if (!player.hints) this.#options.onGranted(player.id, this.#question!, this.#writing.get(player.id)!.boxes);
   }
 
   #advance(): void {
@@ -385,7 +425,7 @@ export class Game {
   }
 
   get #remaining(): number {
-    return Math.max(0, this.#deadline - Date.now());
+    return this.#closing ? 0 : Math.max(0, this.#deadline - Date.now());
   }
 
   #setTimer(ms: number | null): void {
@@ -393,8 +433,9 @@ export class Game {
     if (ms === null) return;
     this.#deadline = Date.now() + ms;
     this.#timer = setTimeout(() => {
-      if (this.#phase === 'question') this.#reveal();
-      else this.#advance();
+      if (this.#phase === 'reveal') this.#advance();
+      else if (this.#closing) this.#reveal();
+      else this.#close();
     }, ms);
     this.#timer.unref();
   }

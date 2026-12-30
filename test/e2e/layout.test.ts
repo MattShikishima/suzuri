@@ -23,9 +23,14 @@ test('keeps the buttons and the scores in view', async (t) => {
     for (const button of ['#main', '#give-up']) assert.ok(await inView(button), `${button} at ${width}x${height}`);
     assert.ok(!(await scrollsSideways()), `${width}x${height}`);
   }
-  for (const [width, height] of [[390, 800], [360, 640]] as const) {
+  // Phones, less what Discord shows above and below the quiz.
+  for (const [width, height] of [[390, 700], [360, 560], [844, 340], [740, 300]] as const) {
     await page.setViewportSize({ width, height });
+    await page.waitForTimeout(100);
+    for (const selector of ['#main', '#give-up', '#result']) assert.ok(await inView(selector), `${selector} at ${width}x${height}`);
     assert.ok(!(await scrollsSideways()), `${width}x${height}`);
+    const { width: box } = await player.box(0);
+    assert.ok(box > 170, `box of ${box} at ${width}x${height}`);
   }
 
   await page.setViewportSize({ width: 1540, height: 690 });

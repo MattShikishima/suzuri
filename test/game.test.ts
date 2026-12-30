@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 import type { FlatStroke, Writing } from '../shared/protocol.ts';
-import { AFTER_FIRST, EMPTY_LIMIT, Game, type GameOptions, IDLE_LIMIT, REVEAL, type Summary } from '../server/game.ts';
+import {
+  AFTER_FIRST,
+  EMPTY_LIMIT,
+  Game,
+  type GameOptions,
+  GRACE,
+  IDLE_LIMIT,
+  REVEAL,
+  REVEAL_ALONE,
+  type Summary,
+} from '../server/game.ts';
 
 const RIGHT = [[[1]]];
 const WRONG = [[[0]]];
@@ -9,6 +19,18 @@ const RIGHT_LINE = [[[1, 0, 1, 1]]];
 /** Refused, but with a box for each kanji, and more detail than other players get to see. */
 const REFUSED = [[[0, 0, 0.001, 0.001, 1, 1]], [[0, 1, 1, 0]]];
 const settings = { deck: '諺', points: 2, seconds: 30 };
+/** A game that tells nobody anything. */
+const QUIET: Omit<GameOptions, 'questions'> = {
+  settings: () => settings,
+  grade: () => ({ answer: null, readAs: '' }),
+  strokes: () => [],
+  onChange: () => {},
+  onTimeUp: () => {},
+  onReveal: () => {},
+  onGranted: () => {},
+  onOver: () => {},
+  onEmpty: () => {},
+};
 let summaries: Summary[];
 let revealed: Writing[][];
 let granted: { id: string; answers: string[]; boxes: FlatStroke[][] }[];
@@ -24,11 +46,12 @@ beforeEach(() => {
   granted = [];
   emptied = 0;
   game = new Game({
+    ...QUIET,
     questions: () => [{ before: '', reading: 'アイクチ', after: 'に鍔', answers: ['匕首', '合口'], meaning: '意味' }],
-    settings: () => settings,
     grade: (boxes) => ({ answer: boxes[0]![0]![0] === 1 ? '匕首' : null, readAs: '匕育' }),
     strokes: () => [[0, 0, 1, 1]],
-    onChange: () => {},
+    // As if every page answered at once that there is nothing more.
+    onTimeUp: (number) => game.finish(number),
     onReveal: (writing) => revealed.push(writing),
     onGranted: (id, { answers }, boxes) => granted.push({ id, answers, boxes }),
     onOver: (summary) => summaries.push(summary),
@@ -67,15 +90,8 @@ test('gives 10 more seconds for each kanji after the first', () => {
     [['沈丁花', '瑞香'], 50_000],
   ] as const) {
     const timed = new Game({
+      ...QUIET,
       questions: () => [{ before: '', reading: '', after: '', answers: [...answers], meaning: '' }],
-      settings: () => settings,
-      grade: () => ({ answer: null, readAs: '' }),
-      strokes: () => [],
-      onChange: () => {},
-      onReveal: () => {},
-      onGranted: () => {},
-      onOver: () => {},
-      onEmpty: () => {},
     });
     timed.join('a', 'Aki');
     timed.start();
@@ -125,8 +141,8 @@ test("shows everyone's last attempt, but only once the question is over", () => 
   game.submit('a', 1, RIGHT_LINE, []);
   game.giveUp('b', 1);
   const expected = [
-    { id: 'b', boxes: [[[0, 0, 0.5, 0.5]]] },
-    { id: 'a', boxes: RIGHT_LINE },
+    { id: 'b', boxes: [[[0, 0, 0.5, 0.5]]], readAs: '匕育' },
+    { id: 'a', boxes: RIGHT_LINE, readAs: '匕育' },
   ];
   assert.deepEqual(revealed, [expected]);
   assert.deepEqual(game.writing, expected, 'for anyone who joins now');
@@ -136,6 +152,83 @@ test("shows everyone's last attempt, but only once the question is over", () => 
   game.giveUp('a', 2);
   game.giveUp('b', 2);
   assert.deepEqual(revealed[1], [], 'nothing carried over');
+});
+
+/** A game with Aki and Ben whose pages are slow to send what was written when the time ran out. */
+function startSlow() {
+  const closed: number[] = [];
+  const slow = new Game({
+    ...QUIET,
+    questions: () => [{ before: '', reading: '', after: '', answers: ['一'], meaning: '' }],
+    grade: (boxes) => ({ answer: boxes[0]![0]![0] === 1 ? '一' : null, readAs: '二' }),
+    strokes: () => [[0, 0, 1, 1]],
+    onTimeUp: (number) => closed.push(number),
+  });
+  slow.join('a', 'Aki');
+  slow.join('b', 'Ben');
+  slow.start();
+  mock.timers.tick(30_000);
+  return { slow, closed };
+}
+
+test('waits a moment for unsent writing when the time is up', () => {
+  const { slow, closed } = startSlow();
+  assert.deepEqual(closed, [1]);
+  assert.deepEqual([slow.view().phase, slow.view().remaining, slow.view().answer], ['question', 0, null]);
+  assert.equal(slow.hint('a', 1), null, 'nobody can write any more');
+  assert.equal(slow.submit('a', 1, RIGHT, [])!.answer, '一');
+  slow.finish(1);
+  assert.deepEqual(slow.view().players.map(({ id, status, score }) => [id, status, score]), [['a', 'correct', 1], ['b', 'writing', 0]]);
+  assert.equal(slow.view().phase, 'reveal');
+  assert.equal(slow.view().remaining, REVEAL);
+  slow.finish(1);
+  slow.ready('a', 1);
+  slow.ready('b', 1);
+  slow.finish(1);
+  slow.finish(2);
+  assert.equal(slow.view().phase, 'question', 'only once the time is up');
+});
+
+test('does not wait for unsent writing for long, or once everyone is done', () => {
+  const { slow } = startSlow();
+  mock.timers.tick(GRACE - 1);
+  assert.equal(slow.view().phase, 'question');
+  mock.timers.tick(1);
+  assert.equal(slow.view().phase, 'reveal');
+  mock.timers.tick(REVEAL + 30_000);
+  slow.submit('a', 2, RIGHT, []);
+  slow.submit('b', 2, RIGHT, []);
+  assert.equal(slow.view().phase, 'reveal');
+});
+
+test('can be ended while it waits for unsent writing', () => {
+  const { slow } = startSlow();
+  slow.end();
+  mock.timers.tick(GRACE);
+  assert.equal(slow.view().phase, 'over');
+  slow.start();
+  assert.equal(slow.view().remaining, 30_000);
+});
+
+test('lets someone alone take their time over the answer, until somebody comes', () => {
+  game.leave('b');
+  game.start();
+  game.giveUp('a', 1);
+  assert.equal(game.view().remaining, null);
+  mock.timers.tick(REVEAL_ALONE - 1);
+  assert.equal(game.view().phase, 'reveal');
+  game.join('a', 'Aki');
+  assert.equal(game.view().remaining, null, 'the same player again');
+  game.join('b', 'Ben');
+  assert.equal(game.view().remaining, REVEAL);
+  mock.timers.tick(REVEAL - 1);
+  game.join('c', 'Chika');
+  assert.equal(game.view().remaining, 1);
+  game.leave('b');
+  game.leave('c');
+  assert.equal(game.view().remaining, null);
+  mock.timers.tick(REVEAL_ALONE);
+  assert.equal(game.view().number, 2);
 });
 
 test('ends at the winning score and reports it once', () => {
@@ -159,16 +252,12 @@ test('ends at the winning score and reports it once', () => {
 function startWithDeck() {
   let deck = '諺';
   const game = new Game({
+    ...QUIET,
     // Two questions each, so some of the first deck are left over.
     questions: (name) => [1, 2].map(() => ({ before: '', reading: name, after: '', answers: ['一'], meaning: '' })),
     settings: () => ({ ...settings, deck }),
     grade: () => ({ answer: '一', readAs: '一' }),
-    strokes: () => [],
-    onChange: () => {},
-    onReveal: () => {},
-    onGranted: () => {},
     onOver: (summary) => summaries.push(summary),
-    onEmpty: () => {},
   });
   game.join('a', 'Aki');
   game.start();
@@ -230,15 +319,8 @@ test('picks one way to ask at random, and shows its choices', (t) => {
   const half = (before: string, answer: string, choices: string) =>
     ({ before, reading: '◯◯', after: '', choices, answers: [answer], meaning: '' });
   const yoji = new Game({
+    ...QUIET,
     questions: () => [[half('一', '前', 'まえ'), half('二', '後', 'あと')]],
-    settings: () => settings,
-    grade: () => ({ answer: null, readAs: '' }),
-    strokes: () => [],
-    onChange: () => {},
-    onReveal: () => {},
-    onGranted: () => {},
-    onOver: () => {},
-    onEmpty: () => {},
   });
   yoji.join('a', 'Aki');
   let roll = 0;
@@ -391,15 +473,9 @@ test('only lets a player ask who is there and was refused', () => {
 
 test('only lets a player ask whose last answer has as many boxes as an answer has kanji', () => {
   const lengths = new Game({
+    ...QUIET,
     questions: () => [{ before: '', reading: 'ふんどし', after: '', answers: ['褌', '犢鼻褌'], meaning: '' }],
     settings: () => ({ ...settings, points: 5 }),
-    grade: () => ({ answer: null, readAs: '' }),
-    strokes: () => [],
-    onChange: () => {},
-    onReveal: () => {},
-    onGranted: () => {},
-    onOver: () => {},
-    onEmpty: () => {},
   });
   lengths.join('a', 'Aki');
   lengths.start();
@@ -525,15 +601,10 @@ test('can be won with a granted point', () => {
 /** A question whose kanji are digits, each with as many strokes as it says. */
 function startDigits(grade: GameOptions['grade'] = () => ({ answer: null, readAs: '' })): Game {
   const digits = new Game({
+    ...QUIET,
     questions: () => [{ before: '', reading: '', after: '', answers: ['123457', '9'], meaning: '' }],
-    settings: () => settings,
     grade,
     strokes: (digit) => Array.from({ length: Number(digit) }, (_, i) => [i, i, i, i]),
-    onChange: () => {},
-    onReveal: () => {},
-    onGranted: () => {},
-    onOver: () => {},
-    onEmpty: () => {},
   });
   digits.join('a', 'Aki');
   digits.join('b', 'Ben');

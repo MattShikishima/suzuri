@@ -54,6 +54,11 @@ export class Connection {
     if (this.#socket?.readyState === WebSocket.OPEN) this.#socket.send(JSON.stringify(message));
   }
 
+  /** Come back over a new connection, because this one has gone quiet. */
+  restart(): void {
+    this.#socket?.close();
+  }
+
   async #open(): Promise<void> {
     let hello: ToServer;
     try {

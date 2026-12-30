@@ -37,6 +37,12 @@ let problemShown = true;
 let deadline: number | null = null;
 /** When the current phase began, on this computer's clock. */
 let phaseStart = 0;
+/** The question whose time is up, though its answer isn't here yet. */
+let closed = 0;
+/** What was last submitted, to tell whether there is anything new when the time runs out. */
+let submitted = '';
+/** The server ends a question a few seconds after its time at the latest. Without any news, the connection is dead. */
+const NO_NEWS = 6000;
 
 const connection = new Connection(
   (message) => {
@@ -52,9 +58,19 @@ const connection = new Connection(
       if (game?.phase !== 'question' || message.number !== game.number) return;
       boxes.guide(message.boxes);
       add.disabled = boxes.full;
+    } else if (message.type === 'time up') {
+      if (message.number !== game?.number) return;
+      const canWrite = isWriting(game);
+      closed = message.number;
+      show({ ...game, remaining: 0 });
+      const written = canWrite ? boxes.read() : [];
+      const news = JSON.stringify(written) !== submitted;
+      connection.send({ type: 'last', number: closed, boxes: news ? written : [] });
+      if (canWrite) say('Time is up…');
     } else if (message.type === 'graded' && game?.phase === 'question' && message.number === game.number) {
+      boxes.describe(message.readAs, !!message.answer);
       if (message.answer) say(`Correct! ${message.answer}`, true);
-      else say(`Not quite. I read that as ${message.readAs}.`);
+      else if (closed !== game.number) say(`Not quite. I read that as ${message.readAs}.`);
     }
   },
   (problem) => {
@@ -70,17 +86,30 @@ function say(message: string, correct = false): void {
   result.classList.toggle('correct', correct);
 }
 
+/** Whether you can still write. */
+function isWriting({ phase, number, players }: GameView): boolean {
+  return phase === 'question' && number !== closed && players.some(({ id, status }) => id === you && status === 'writing');
+}
+
+/** Everyone but you who has the answer. */
+const othersWithAnswer = ({ players }: GameView) => players.filter(({ id, status }) => id !== you && status === 'correct');
+
 function show(next: GameView): void {
   const previous = game;
   game = next;
   if (previous?.phase !== next.phase) phaseStart = performance.now();
   deadline = next.remaining === null ? null : performance.now() + next.remaining;
   const me = next.players.find((player) => player.id === you);
-  const canWrite = next.phase === 'question' && me?.status === 'writing';
   const playing = next.phase === 'question' || next.phase === 'reveal';
   const newQuestion = previous?.number !== next.number;
+  // Another quiz may count its questions from 1 again.
+  if (newQuestion) closed = 0;
+  const canWrite = isWriting(next);
 
-  if (newQuestion) boxes.reset();
+  if (newQuestion) {
+    boxes.reset();
+    submitted = '';
+  }
   // The boxes come back when the quiz is over, with only what the player wrote.
   if (next.phase !== 'question') boxes.guide([]);
   boxes.enabled = canWrite;
@@ -89,7 +118,7 @@ function show(next: GameView): void {
     button.hidden = next.phase === 'reveal';
   }
   add.disabled = !canWrite || boxes.full;
-  hint.disabled = !canWrite || me.hints === MOST_HINTS;
+  hint.disabled = !canWrite || me?.hints === MOST_HINTS;
   byId('end').hidden = !playing;
   byId('next').hidden = !next.next;
   if (next.next) byId('next').textContent = `Next quiz: ${describeRules(next.next)}`;
@@ -102,8 +131,12 @@ function show(next: GameView): void {
   tick();
 
   if (next.phase === 'question') {
+    const [first] = othersWithAnswer(next);
     // Keep "Not quite" on show when only somebody else's status has changed.
     if (me?.status === 'gave up') say('Waiting for the others…');
+    else if (canWrite && first && !newQuestion && previous && !othersWithAnswer(previous).length) {
+      say(`${first.name} has it! ${Math.ceil(next.remaining! / 1000)} seconds left.`);
+    }
     else if (newQuestion || problemShown) {
       say(me?.status === 'correct' ? 'Correct! Waiting for the others…' : '', me?.status === 'correct');
     }
@@ -150,13 +183,13 @@ function showWriting({ answer, players, number }: GameView): void {
   if (!cards.size) section.replaceChildren(drawCard('Answer', answer.models.map(({ strokes }) => drawBox(strokes, 109))));
   for (const player of players) {
     const mine = player.id === you;
-    const submitted = writing.find(({ id }) => id === player.id)?.boxes;
+    const sent = writing.find(({ id }) => id === player.id);
     let card = cards.get(player.id);
     if (!card) {
-      // Your own unfinished writing is only shown to you.
-      const strokes = submitted ?? (mine ? boxes.read() : []);
+      // What you wrote before you gave up is only shown to you.
+      const strokes = sent?.boxes ?? (mine ? boxes.read() : []);
       if (!strokes.length && !player.connected) continue;
-      card = drawCard(player.name, strokes.map((box) => drawBox(box, 1)));
+      card = drawCard(player.name, strokes.map((box) => drawBox(box, 1)), player.status === 'correct' ? '' : sent?.readAs);
       if (mine) {
         const note = document.createElement('span');
         note.textContent = 'Waiting for someone to agree…';
@@ -166,20 +199,29 @@ function showWriting({ answer, players, number }: GameView): void {
       cards.set(player.id, card);
     }
     const canAsk =
-      player.status !== 'correct' && !player.appealed && !!submitted && fits(submitted, answer.answers);
+      player.status !== 'correct' && !player.appealed && !!sent && fits(sent.boxes, answer.answers);
     card.classList.toggle('correct', player.status === 'correct');
     card.querySelector('button')!.hidden = mine ? !canAsk : !player.appealing;
     if (mine) card.querySelector('span')!.hidden = !player.appealing;
   }
 }
 
-function drawCard(title: string, drawings: SVGSVGElement[]): HTMLElement {
+/** `readAs` has what the quiz read in each drawing, if there is anything to say. */
+function drawCard(title: string, drawings: SVGSVGElement[], readAs = ''): HTMLElement {
+  const read = [...readAs];
   const card = document.createElement('figure');
   const caption = document.createElement('figcaption');
   caption.textContent = title;
   const row = document.createElement('div');
-  if (drawings.length) row.append(...drawings);
-  else row.textContent = 'No answer';
+  for (const [i, drawing] of drawings.entries()) {
+    const cell = document.createElement('div');
+    const note = document.createElement('p');
+    note.className = 'read';
+    if (read[i]) note.textContent = `read as ${read[i]}`;
+    cell.append(drawing, note);
+    row.append(cell);
+  }
+  if (!drawings.length) row.textContent = 'No answer';
   card.append(caption, row);
   return card;
 }
@@ -233,8 +275,7 @@ function showMainButton({ phase, players }: GameView, me: PlayerView | undefined
     const ready = present.filter((player) => player.ready && !player.appealing).length;
     main.textContent = present.length > 1 ? `Next (${ready}/${present.length})` : 'Next';
   } else main.textContent = phase === 'over' ? 'Play again' : 'Start';
-  main.disabled =
-    !connected || (phase === 'question' && me?.status !== 'writing') || (phase === 'reveal' && !!me?.ready);
+  main.disabled = !connected || (phase === 'question' && !isWriting(game!)) || (phase === 'reveal' && !!me?.ready);
 }
 
 /** Draw one kanji whose coordinates run from 0 to `size`. */
@@ -258,22 +299,27 @@ function tick(): void {
   const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
   clock.textContent = String(seconds);
   clock.classList.toggle('soon', game?.phase === 'question' && seconds <= 15);
+  if (connected && performance.now() > deadline + NO_NEWS) {
+    deadline = null;
+    connection.restart();
+  }
 }
 setInterval(tick, 250);
 
 // Tell the style sheet how much height the question takes.
+const question = [document.querySelector<HTMLElement>('header')!, byId('choices')];
 const measure = new ResizeObserver(() => {
-  const { offsetTop } = document.querySelector<HTMLElement>('.writing')!;
-  document.documentElement.style.setProperty('--above', `${offsetTop}px`);
+  const bottom = Math.max(...question.map(({ offsetTop, offsetHeight }) => offsetTop + offsetHeight));
+  document.documentElement.style.setProperty('--above', `${bottom}px`);
 });
-measure.observe(document.querySelector('header')!);
-measure.observe(byId('choices'));
+for (const element of question) measure.observe(element);
 
 function advance(): void {
   if (!game || main.disabled) return;
   if (game.phase === 'question') {
     const written = boxes.read();
     if (!written.length) return say('Write something first.');
+    submitted = JSON.stringify(written);
     connection.send({ type: 'submit', number: game.number, boxes: written });
   } else if (game.phase === 'reveal') connection.send({ type: 'ready', number: game.number });
   else connection.send({ type: 'start' });

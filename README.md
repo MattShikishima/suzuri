@@ -9,19 +9,28 @@ question on a shared canvas (a Discord Activity), and the bot posts the scores.
 1. `/kakitori` posts a 書く button. Options: `deck` (故事成語・諺), `points`
    needed to win (5) and `seconds` to write one kanji (30). Each extra kanji in
    the answer adds 10 seconds.
+   If a quiz is already running, other settings end it, provided that you are in it or
+   nobody still there has taken part. Otherwise they come next. Without any options,
+   the button for the running quiz comes back.
 2. Players press 書く to join, and anyone presses Start.
-3. Everyone writes the 【reading】 in kanji. Retries are free. Once somebody is
-   right, the others have 15 seconds left. Every right answer is worth 1 point.
+3. Everyone writes the 【reading】 in kanji. Retries are free, and each box says what
+   was read in it. Once somebody is right, the others have 15 seconds left. Every
+   right answer is worth 1 point. What you haven't submitted when the time runs out
+   is submitted for you.
    Press Hint to faintly see the first third of each kanji's strokes, and again
    for two thirds. You still get the point, but the scores mention the hint.
 4. The answer stays up for 20 seconds, or until everyone presses Next, next to
-   what each player last submitted.
+   what each player last submitted. If you play alone, it waits for you.
    Space and Enter press Submit or Next, whichever is showing.
    If your answer was refused but you were right, press 合ってるはず. You get the
    point once another player presses 認める, or at once if you play alone.
 5. The first to reach the points wins, and the bot posts the scores. A game also
    ends when someone presses End quiz, after 3 questions nobody tried, or when
    everyone has been gone for 30 seconds.
+
+You can write with a mouse, a pen or a finger. While a pen is around, touches don't
+write, so your palm can rest on the screen. The other end of the pen erases whole
+strokes. On a phone, one box is large, and you touch a small one to switch to it.
 
 Grading is lenient: it ignores stroke order, stroke count and direction, and
 accepts 々 for a repeated kanji. 旧字体 and 異体字 count as the same kanji, except in

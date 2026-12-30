@@ -44,7 +44,7 @@ const discordPage = (player: string) => `<!doctype html><input id="chat">
 </script>`;
 
 /** Stands in for Discord: its page, and the proxy that the Activity is loaded through. */
-async function fakeDiscord(t: TestContext, folder: string, quizPort: number): Promise<number> {
+async function fakeDiscord(t: TestContext, quizPort: number): Promise<number> {
   const [keyFile, certFile] = [join(folder, 'key.pem'), join(folder, 'cert.pem')];
   execFileSync(
     'openssl',
@@ -77,9 +77,12 @@ export class Player {
   readonly quiz: Page | FrameLocator;
   /** Every message from the server. */
   readonly received: ToClient[] = [];
+  /** Every message to it, as text. */
+  readonly sent: string[] = [];
   readonly #deck: readonly Question[];
   #socket: WebSocketRoute | null = null;
   #offline = false;
+  #quiet = false;
 
   constructor(page: Page, quiz: Page | FrameLocator, deck: readonly Question[]) {
     this.page = page;
@@ -92,8 +95,14 @@ export class Player {
     await this.page.routeWebSocket(/\/ws$/, (socket) => {
       if (this.#offline) return void socket.close();
       const server = socket.connectToServer();
+      this.#quiet = false;
       socket.onClose(() => server.close());
+      socket.onMessage((message) => {
+        this.sent.push(String(message));
+        server.send(message);
+      });
       server.onMessage((message) => {
+        if (this.#quiet) return;
         this.received.push(JSON.parse(String(message)));
         socket.send(message);
       });
@@ -105,6 +114,11 @@ export class Player {
     this.#offline = true;
     await this.#socket?.close();
     await this.see('#result', 'Reconnecting…');
+  }
+
+  /** Lose everything the server sends from now on, though the connection looks fine, until there is a new one. */
+  goQuiet(): void {
+    this.#quiet = true;
   }
 
   comeBack(): void {
@@ -135,6 +149,13 @@ export class Player {
     return this.#deck.find((q) => q.before + q.reading + q.after === prompt)!.answers[0]!;
   }
 
+  /** Where box `index` is on the screen. A small one becomes the large one first, as on a phone. */
+  async box(index: number): Promise<{ x: number; y: number; width: number; height: number }> {
+    const canvas = this.quiz.locator('#boxes canvas').nth(index);
+    if ((await canvas.boundingBox())!.width < 60) await canvas.click();
+    return (await canvas.boundingBox())!;
+  }
+
   /** Write a word with a pen, one kanji in each box, in place of what is there. */
   async write(word: string): Promise<void> {
     // Not a real click, which would give the quiz the keyboard before any writing.
@@ -143,7 +164,7 @@ export class Player {
     for (const [i, character] of [...word].entries()) {
       const boxes = this.quiz.locator('#boxes canvas');
       while ((await boxes.count()) <= i) await this.click('#add');
-      const box = (await boxes.nth(i).boundingBox())!;
+      const box = await this.box(i);
       for (const stroke of kanji[character]!) {
         const point = (type: 'mousePressed' | 'mouseMoved' | 'mouseReleased', at: number) =>
           devtools.send('Input.dispatchMouseEvent', {
@@ -165,6 +186,17 @@ export class Player {
   }
 }
 
+const folder = mkdtempSync(join(tmpdir(), 'suzuri-'));
+process.on('exit', () => rmSync(folder, { recursive: true }));
+const site = join(folder, 'site');
+/** Once for all tests of a file. */
+const built = build({
+  configFile: false,
+  root: fileURLToPath(new URL('../../client', import.meta.url)),
+  logLevel: 'warn',
+  build: { outDir: site, emptyOutDir: true },
+});
+
 export interface Options {
   deck?: Question[];
   points?: number;
@@ -174,18 +206,9 @@ export interface Options {
   discord?: boolean;
 }
 
-/** Build the page, start a quiz and a browser, and clean everything up after the test. */
+/** Start a quiz and a browser, and clean everything up after the test. */
 export async function startQuiz(t: TestContext, { deck = DECK, points = 2, seconds = 30, discord = false }: Options = {}) {
-  const folder = mkdtempSync(join(tmpdir(), 'suzuri-'));
-  t.after(() => rmSync(folder, { recursive: true }));
-  const site = join(folder, 'site');
-  await build({
-    configFile: false,
-    root: fileURLToPath(new URL('../../client', import.meta.url)),
-    logLevel: 'warn',
-    build: { outDir: site },
-  });
-
+  await built;
   const results: Summary[] = [];
   const startServer = async (port: number) => {
     const web = startWeb({
@@ -218,7 +241,7 @@ export async function startQuiz(t: TestContext, { deck = DECK, points = 2, secon
     web = await startServer(port);
   }
 
-  const discordPort = discord ? await fakeDiscord(t, folder, port) : 0;
+  const discordPort = discord ? await fakeDiscord(t, port) : 0;
   const browser = await chromium.launch({
     executablePath: CHROME,
     args: discord
@@ -234,7 +257,7 @@ export async function startQuiz(t: TestContext, { deck = DECK, points = 2, secon
   /** Open the quiz as someone new. */
   async function open(name: string, size = { width: 1540, height: 690 }): Promise<Player> {
     const page = await (await browser.newContext({ viewport: size })).newPage();
-    page.setDefaultTimeout(8000);
+    page.setDefaultTimeout(10_000);
     page.on('pageerror', (error) => problems.push(error.message));
     const player = new Player(page, discord ? page.frameLocator('iframe') : page, deck);
     await player.watchConnection();
