@@ -4,7 +4,7 @@ import { createServer, type Server } from 'node:http';
 import { extname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { WebSocket, WebSocketServer } from 'ws';
-import type { FlatStroke, ToClient, ToServer } from '../shared/protocol.ts';
+import type { FlatStroke, Settings, ToClient, ToServer } from '../shared/protocol.ts';
 import { Game, type GameOptions, type Summary } from './game.ts';
 import { readMessage } from './messages.ts';
 import type { Reading } from './reader.ts';
@@ -33,7 +33,15 @@ export interface WebOptions extends Pick<GameOptions, 'questions' | 'grade' | 's
   health: () => { version: string; bot: boolean | null };
 }
 
-export interface Web {
+/** What /kakitori has to know about the quizzes. */
+export interface Quizzes {
+  /** The settings of a quiz that is being played in this channel. */
+  running: (channelId: string) => Settings | null;
+  /** Use the new settings of this channel. Returns those of a quiz that goes on first. */
+  settingsChosen: (channelId: string, by: string) => Settings | null;
+}
+
+export interface Web extends Quizzes {
   server: Server;
   /** End every quiz, wait until the scores are posted or `limit` ms have passed, and disconnect everyone. */
   stop: (limit: number) => Promise<void>;
@@ -41,6 +49,7 @@ export interface Web {
 
 interface Room {
   game: Game;
+  channelId: string | null;
   /** Every open connection, and whose it is. */
   sockets: Map<WebSocket, string>;
   /** When each player may submit again. */
@@ -120,7 +129,7 @@ export function startWeb(options: WebOptions): Web {
         for (const [session, identity] of sessions) if (identity.room === key) sessions.delete(session);
       },
     });
-    const room: Room = { game, sockets, freeAt: new Map() };
+    const room: Room = { game, channelId, sockets, freeAt: new Map() };
     rooms.set(key, room);
     return room;
   }
@@ -166,7 +175,6 @@ export function startWeb(options: WebOptions): Web {
     }
 
     async function handle(message: ToServer): Promise<void> {
-
       if (player) {
         const { id, room } = player;
         if (message.type === 'start') {
@@ -251,7 +259,18 @@ export function startWeb(options: WebOptions): Web {
     for (const socket of sockets.clients) socket.close();
   }
 
-  return { server, stop };
+  const gamesIn = (channelId: string) =>
+    [...rooms.values()].filter((room) => room.channelId === channelId).map(({ game }) => game);
+
+  return {
+    server,
+    stop,
+    running: (channelId) => gamesIn(channelId).find((game) => game.playing)?.settings ?? null,
+    settingsChosen: (channelId, by) =>
+      gamesIn(channelId)
+        .map((game) => game.settingsChosen(by))
+        .find((settings) => settings) ?? null,
+  };
 }
 
 function send(socket: WebSocket, message: ToClient): void {

@@ -13,6 +13,7 @@ import {
 } from 'discord.js';
 import { Bot, findDecks, formatResults, identify } from '../server/discord.ts';
 import type { Question } from '../server/questions.ts';
+import type { Quizzes } from '../server/web.ts';
 
 const credentials = { clientId: 'app', clientSecret: 'secret', token: 'token' };
 
@@ -79,6 +80,8 @@ test('formats results, with shared places and a length limit', () => {
   assert.ok(formatResults({ settings, standings, questions: long }).length <= 2000);
 });
 
+const NO_QUIZZES: Quizzes = { running: () => null, settingsChosen: () => null };
+
 test('stays up when Discord has a problem', async (t) => {
   const logged = t.mock.method(console, 'error', () => {});
   t.mock.method(Client.prototype, 'login', async function (this: Client) {
@@ -87,7 +90,7 @@ test('stays up when Discord has a problem', async (t) => {
     this.emit('error', new Error('connection lost'));
     return '';
   });
-  await new Bot(['諺']).start('token');
+  await new Bot(['諺'], NO_QUIZZES).start('token');
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(logged.mock.callCount(), 2);
 });
@@ -115,13 +118,13 @@ interface Place {
 const DECKS = ['故事成語・諺', '書き取り 10〜8級', '書き取り 2級', '四字熟語 準1級', '四字熟語 2級'];
 
 /** Start a bot in the server "g", with a channel "c" and a thread "t". */
-async function startBot(t: TestContext) {
+async function startBot(t: TestContext, quizzes = NO_QUIZZES) {
   let client!: Client;
   t.mock.method(Client.prototype, 'login', async function (this: Client) {
     client = this;
     return '';
   });
-  const bot = new Bot(DECKS);
+  const bot = new Bot(DECKS, quizzes);
   await bot.start('token');
   const { actions, channels, guilds } = client as unknown as Internals;
   const guild = guilds._add({ id: 'g', unavailable: true });
@@ -244,6 +247,32 @@ test('starts with the deck that was meant, or says privately that it is not clea
     assert.equal(others.length, 0);
     assert.equal(bot.settings('c').deck, '四字熟語 準1級', 'stays as it was');
   }
+});
+
+test('says so if another quiz goes on first', async (t) => {
+  const quiz = { deck: '四字熟語 準1級', points: 7, seconds: 30 };
+  const chosen: string[][] = [];
+  let goesOn: typeof quiz | null = quiz;
+  const { bot, send } = await startBot(t, {
+    running: () => quiz,
+    settingsChosen: (channelId, by) => {
+      chosen.push([channelId, by, bot.settings(channelId).deck]);
+      return goesOn;
+    },
+  });
+  const place = { context: InteractionContextType.BotDM };
+  const [first] = await send(place, '四字熟語 2級');
+  assert.match(first!.content, /準1級, first to 7.*Press 書く to join\.\nAfter this quiz: 四字熟語 2級, first to 5.*End quiz/s);
+  assert.deepEqual(chosen, [['c', 'aki', '四字熟語 2級']]);
+
+  const [button] = await send(place);
+  assert.match(button!.content, /準1級, first to 7.*Press 書く to join\.$/, 'only asks for the button');
+  assert.equal(chosen.length, 1);
+  assert.equal(bot.settings('c').deck, '四字熟語 2級');
+
+  goesOn = null;
+  const [now] = await send(place, '書き取り 2級');
+  assert.match(now!.content, /書き取り 2級, first to 5.*Press 書く to join\.$/);
 });
 
 test('knows whether it is connected', async (t) => {

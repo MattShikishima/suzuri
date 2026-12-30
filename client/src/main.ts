@@ -91,6 +91,8 @@ function show(next: GameView): void {
   add.disabled = !canWrite || boxes.full;
   hint.disabled = !canWrite || me.hints === MOST_HINTS;
   byId('end').hidden = !playing;
+  byId('next').hidden = !next.next;
+  if (next.next) byId('next').textContent = `Next quiz: ${describeRules(next.next)}`;
 
   showPrompt(next);
   showAnswer(next);

@@ -15,7 +15,7 @@ async function startAll(t: TestContext, options: Partial<WebOptions> = {}) {
   writeFileSync(join(site, 'index.html'), 'page');
   mkdirSync(join(site, 'assets'));
   writeFileSync(join(site, 'assets/index-BqXk1a2b.js'), 'script');
-  const { server, stop } = startWeb({
+  const { server, ...web } = startWeb({
     site,
     questions: () => [{ before: '', reading: 'アイクチ', after: 'に鍔', answers: ['匕首'], meaning: '意味' }],
     settings: () => ({ deck: '諺', points: 5, seconds: 60 }),
@@ -38,7 +38,7 @@ async function startAll(t: TestContext, options: Partial<WebOptions> = {}) {
     server.close();
     rmSync(site, { recursive: true });
   });
-  return { port: (server.address() as AddressInfo).port, stop };
+  return { port: (server.address() as AddressInfo).port, ...web };
 }
 
 const start = async (t: TestContext, options?: Partial<WebOptions>) => (await startAll(t, options)).port;
@@ -96,6 +96,30 @@ test('says how it is doing', async (t) => {
   await player.wait('game', (message) => message.game.phase === 'over');
   bot = null;
   assert.deepEqual(await health(), [200, { version: 'v1', games: 0, bot: null }]);
+});
+
+test('passes the settings of a channel on to its quiz', async (t) => {
+  let deck = '諺';
+  const { port, running, settingsChosen } = await startAll(t, { settings: () => ({ deck, points: 5, seconds: 60 }) });
+  const player = await connect(t, port);
+  player.send({ type: 'join', code: 'good', instanceId: 'i' });
+  await player.wait('welcome');
+  deck = '国字';
+  assert.equal(settingsChosen('c', 'x'), null);
+  await player.wait('game', ({ game }) => game.phase === 'lobby' && game.settings.deck === '国字');
+  assert.equal(running('c'), null);
+  player.send({ type: 'start' });
+  await player.wait('game', ({ game }) => game.phase === 'question');
+  assert.equal(running('c')?.deck, '国字');
+  assert.equal(running('d'), null);
+  player.send({ type: 'give up', number: 1 });
+  await player.wait('game', ({ game }) => game.phase === 'reveal');
+  deck = '対類';
+  assert.equal(settingsChosen('d', '1'), null);
+  assert.equal(settingsChosen('c', 'x')?.deck, '国字');
+  await player.wait('game', ({ game }) => game.next?.deck === '対類');
+  assert.equal(settingsChosen('c', '1'), null);
+  await player.wait('game', ({ game }) => game.phase === 'over' && game.settings.deck === '対類');
 });
 
 test('survives paths that are not valid URLs', async (t) => {

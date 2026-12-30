@@ -76,8 +76,13 @@ function saveRefused({ answers, mistake }: Question, boxes: FlatStroke[][]): voi
   }
 }
 
-const bot = local ? null : new Bot(deckNames);
-const { server, stop: stopWeb } = startWeb({
+const bot = local
+  ? null
+  : new Bot(deckNames, {
+      running: (channelId) => web.running(channelId),
+      settingsChosen: (channelId, by) => web.settingsChosen(channelId, by),
+    });
+const web = startWeb({
   site: fileURLToPath(new URL('../dist', import.meta.url)),
   questions: (deck) => byName.get(deck)!,
   read: (boxes) => read(toLines(boxes)),
@@ -97,8 +102,8 @@ const { server, stop: stopWeb } = startWeb({
   },
   health: () => ({ version, bot: bot && bot.ready }),
 });
-server.on('error', (error) => fail(`Could not start on port ${port}: ${error.message}`));
-server.listen(port, host, () => {
+web.server.on('error', (error) => fail(`Could not start on port ${port}: ${error.message}`));
+web.server.listen(port, host, () => {
   console.log(`Decks: ${decks.map((deck) => `${deck.name} (${deck.questions.length})`).join(', ')}`);
   console.log(`Listening on http://${host}:${port}`);
 });
@@ -109,7 +114,7 @@ async function stop(): Promise<void> {
   if (stopping) return;
   stopping = true;
   console.log('Stopping. Running quizzes end now.');
-  await stopWeb(20_000);
+  await web.stop(20_000);
   // Discord may never answer if the network is down.
   await Promise.race([bot?.stop(), sleep(3000)]);
   process.exit(0);

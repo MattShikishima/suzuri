@@ -18,7 +18,7 @@ import {
 } from 'discord.js';
 import { describeRules, EXTRA_SECONDS, type Settings } from '../shared/protocol.ts';
 import type { Summary } from './game.ts';
-import type { Identity } from './web.ts';
+import type { Identity, Quizzes } from './web.ts';
 
 const API = 'https://discord.com/api/v10';
 const OPEN_CANVAS = 'open-canvas';
@@ -162,14 +162,16 @@ const buildCommand = (decks: readonly string[]) =>
 
 export class Bot {
   readonly #decks: readonly string[];
+  readonly #quizzes: Quizzes;
   readonly #client = new Client({ intents: [GatewayIntentBits.Guilds] });
   readonly #settings = new Map<string, Settings>();
   /** Recent commands and button presses by channel, newest first. */
   readonly #recent = new Map<string, (ChatInputCommandInteraction | ButtonInteraction)[]>();
 
   /** `decks` are the names to choose from. The first is the usual one. */
-  constructor(decks: readonly string[]) {
+  constructor(decks: readonly string[], quizzes: Quizzes) {
     this.#decks = decks;
+    this.#quizzes = quizzes;
     const command = buildCommand(decks);
     this.#client.once(Events.ClientReady, async (ready) => {
       // create() adds or updates this one command. set() would replace the whole
@@ -260,10 +262,19 @@ export class Bot {
         points: interaction.options.getInteger('points') ?? DEFAULTS.points,
         seconds: interaction.options.getInteger('seconds') ?? DEFAULTS.seconds,
       };
-      this.#settings.set(interaction.channelId, settings);
+      // Without any options, somebody may only want the button for a quiz that is already running.
+      let running = interaction.options.data.length ? null : this.#quizzes.running(interaction.channelId);
+      let next = '';
+      if (!running) {
+        this.#settings.set(interaction.channelId, settings);
+        running = this.#quizzes.settingsChosen(interaction.channelId, interaction.user.id);
+        if (running) {
+          next = `\nAfter this quiz: ${describeRules(settings)}. To play that now, press End quiz in the canvas.`;
+        }
+      }
       const button = new ButtonBuilder().setCustomId(OPEN_CANVAS).setLabel('書く').setStyle(ButtonStyle.Primary);
       await interaction.reply({
-        content: `**書き取り**: ${describeRules(settings)}. Press 書く to join.`,
+        content: `**書き取り**: ${describeRules(running ?? settings)}. Press 書く to join.${next}`,
         components: [new ActionRowBuilder<ButtonBuilder>().addComponents(button)],
       });
       this.#remember(interaction);

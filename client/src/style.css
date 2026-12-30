@@ -127,6 +127,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 #players .status.correct { color: #57c98a; }
 #players .score { min-width: 1.5rem; text-align: right; font-variant-numeric: tabular-nums; }
 #end { padding: 0.3rem 0.75rem; font-size: 0.9rem; }
+#next { margin: 0.75rem 0 0; font-size: 0.9rem; color: #949ba4; }
 .credit { margin-top: 1.5rem; font-size: 0.8rem; color: #949ba4; }
 @media (max-width: 44rem) {
   main { grid-template-columns: minmax(0, 1fr); }

@@ -155,28 +155,75 @@ test('ends at the winning score and reports it once', () => {
   assert.equal(score('b'), 0, 'a new game starts from zero');
 });
 
-test('uses the deck chosen for each new game', () => {
+/** A game with Aki whose questions name their deck, and a way to choose another. */
+function startWithDeck() {
   let deck = '諺';
-  const chosen = new Game({
+  const game = new Game({
     // Two questions each, so some of the first deck are left over.
     questions: (name) => [1, 2].map(() => ({ before: '', reading: name, after: '', answers: ['一'], meaning: '' })),
     settings: () => ({ ...settings, deck }),
-    grade: () => ({ answer: null, readAs: '' }),
+    grade: () => ({ answer: '一', readAs: '一' }),
     strokes: () => [],
     onChange: () => {},
     onReveal: () => {},
     onGranted: () => {},
-    onOver: () => {},
+    onOver: (summary) => summaries.push(summary),
     onEmpty: () => {},
   });
-  chosen.join('a', 'Aki');
-  chosen.start();
-  deck = '国字';
-  assert.equal(chosen.view().prompt!.reading, '諺');
-  assert.equal(chosen.view().settings.deck, '諺', 'no change during a game');
-  chosen.end();
-  chosen.start();
-  assert.equal(chosen.view().prompt!.reading, '国字');
+  game.join('a', 'Aki');
+  game.start();
+  const choose = (name: string, by: string) => {
+    deck = name;
+    return game.settingsChosen(by);
+  };
+  return { game, choose };
+}
+
+test('uses the deck chosen for each new game', () => {
+  const { game, choose } = startWithDeck();
+  game.submit('a', 1, RIGHT, []);
+  assert.equal(choose('国字', 'outsider')?.deck, '諺');
+  let view = game.view();
+  assert.deepEqual([view.prompt!.reading, view.settings.deck, view.next?.deck], ['諺', '諺', '国字'], 'no change during a game');
+  game.end();
+  view = game.view();
+  assert.deepEqual([view.settings.deck, view.next], ['国字', null]);
+  game.start();
+  assert.equal(game.view().prompt!.reading, '国字');
+});
+
+test('someone in the quiz can choose another deck at once, and the scores still count', () => {
+  const { game, choose } = startWithDeck();
+  game.submit('a', 1, RIGHT, []);
+  assert.equal(choose('国字', 'a'), null);
+  assert.equal(game.view().phase, 'over');
+  assert.deepEqual(summaries.map((summary) => [summary.settings.deck, summary.standings[0]!.score]), [['諺', 1]]);
+  game.start();
+  assert.equal(game.view().prompt!.reading, '国字');
+});
+
+test('a quiz that nobody here has taken part in gives way to a new deck', () => {
+  const { game, choose } = startWithDeck();
+  game.join('b', 'Ben');
+  game.submit('a', 1, RIGHT, []);
+  game.leave('a');
+  assert.equal(choose('国字', 'outsider'), null);
+  const { phase, settings: shown, players } = game.view();
+  assert.deepEqual([phase, shown.deck, players.map(({ id }) => id)], ['lobby', '国字', ['b']]);
+  assert.equal(summaries.length, 1);
+
+  game.start();
+  game.giveUp('b', 2);
+  assert.equal(choose('対類', 'outsider')?.deck, '国字', 'giving up is taking part');
+  game.end();
+  game.start();
+  assert.equal(choose('諺', 'outsider'), null, 'in an earlier game, not in this one');
+});
+
+test('choosing the same settings again does not end a quiz', () => {
+  const { game, choose } = startWithDeck();
+  assert.equal(choose('諺', 'a'), null);
+  assert.equal(game.view().phase, 'question');
 });
 
 test('picks one way to ask at random, and shows its choices', (t) => {

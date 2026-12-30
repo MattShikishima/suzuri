@@ -15,6 +15,10 @@ export const EXTRA_SECONDS = 10;
 /** How often a player can press Hint for one question. */
 export const MOST_HINTS = 2;
 
+export function sameSettings(a: Settings, b: Settings): boolean {
+  return a.deck === b.deck && a.points === b.points && a.seconds === b.seconds;
+}
+
 export function describeRules({ deck, points, seconds }: Settings): string {
   return `${deck}, first to ${points}, ${seconds} seconds a question plus ${EXTRA_SECONDS} for each extra kanji`;
 }
@@ -43,6 +47,8 @@ export interface PlayerView {
 export interface GameView {
   phase: Phase;
   settings: Settings;
+  /** What /kakitori has chosen for the quiz after this one, if that is something else. */
+  next: Settings | null;
   /** Counts up from 1, also from one game to the next, so no two questions share it. */
   number: number;
   /** Milliseconds until the phase ends by itself. */

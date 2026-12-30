@@ -7,6 +7,7 @@ import {
   MOST_HINTS,
   type Phase,
   type PlayerView,
+  sameSettings,
   type Settings,
   type Writing,
 } from '../shared/protocol.ts';
@@ -71,6 +72,8 @@ export class Game {
   /** Whether anyone tried the current question, and how many went untried. */
   #tried = false;
   #idle = 0;
+  /** Everyone who has tried a question in this game. */
+  #active = new Set<string>();
   /** What each player last submitted for the current question, as it came. */
   #writing = new Map<string, FlatStroke[][]>();
   #deadline = 0;
@@ -135,6 +138,28 @@ export class Game {
     this.#options.onChange();
   }
 
+  /**
+   * `by` has chosen new settings with /kakitori. They end a quiz that `by` is in, or
+   * that only people who have left took part in. Otherwise it goes on, and this
+   * returns its settings.
+   */
+  settingsChosen(by: string): Settings | null {
+    if (this.playing && !sameSettings(this.#settings, this.#options.settings())) {
+      const active = this.#present.some(({ id }) => this.#active.has(id));
+      if (active && !this.#players.get(by)?.connected) {
+        this.#options.onChange();
+        return this.#settings;
+      }
+      this.end();
+      if (!active) {
+        this.#phase = 'lobby';
+        for (const { id, connected } of this.#players.values()) if (!connected) this.#players.delete(id);
+      }
+    }
+    this.#options.onChange();
+    return null;
+  }
+
   start(): void {
     if (this.playing) return;
     const settings = this.#options.settings();
@@ -142,6 +167,7 @@ export class Game {
     this.#settings = settings;
     this.#idle = 0;
     this.#asked = [];
+    this.#active.clear();
     for (const player of this.#players.values()) {
       if (player.connected) player.score = 0;
       else this.#players.delete(player.id);
@@ -169,7 +195,7 @@ export class Game {
   submit(id: string, number: number, boxes: FlatStroke[][], readings: Reading[]): Grade | null {
     const player = this.#writer(id, number);
     if (!player) return null;
-    this.#tried = true;
+    this.#try(id);
     this.#writing.set(id, boxes);
     const grade = this.#options.grade(boxes, readings, this.#question!, this.#copyable(id, boxes));
     if (grade.answer) {
@@ -187,7 +213,7 @@ export class Game {
   hint(id: string, number: number): Hint | null {
     const player = this.#writer(id, number);
     if (!player || player.hints === MOST_HINTS) return null;
-    this.#tried = true;
+    this.#try(id);
     player.hints++;
     this.#options.onChange();
     return this.hintOf(id);
@@ -204,7 +230,7 @@ export class Game {
   giveUp(id: string, number: number): void {
     const player = this.#writer(id, number);
     if (!player) return;
-    this.#tried = true;
+    this.#try(id);
     player.status = 'gave up';
     this.#moveOnIfEveryoneIsDone();
     this.#options.onChange();
@@ -242,9 +268,11 @@ export class Game {
 
   view(): GameView {
     const question = this.playing ? this.#question : null;
+    const chosen = this.#options.settings();
     return {
       phase: this.#phase,
-      settings: this.playing ? this.#settings : this.#options.settings(),
+      settings: this.playing ? this.#settings : chosen,
+      next: this.playing && !sameSettings(this.#settings, chosen) ? chosen : null,
       number: this.#number,
       remaining: this.playing ? this.#remaining : null,
       prompt: question && {
@@ -266,6 +294,15 @@ export class Game {
           : null,
       players: [...this.#players.values()].sort((a, b) => b.score - a.score),
     };
+  }
+
+  get settings(): Settings {
+    return this.#settings;
+  }
+
+  #try(id: string): void {
+    this.#tried = true;
+    this.#active.add(id);
   }
 
   /** The player, if they can still answer question `number`. */
