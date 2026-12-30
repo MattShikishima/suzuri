@@ -77,7 +77,7 @@ understands these notes:
 | 国字 | Sentence, with the reading in 【】 | Kanji, Alt | glos1 |
 | 対類 | 問題, Hint (⇔ or ≒) and the readings in 語群 | Kanji | glos2, glos1 |
 | 四字熟語 | FirstHalf or SecondHalf, with ChoicesHideBack or ChoicesHideFront | The other half, and the same half of Variants read the same way | Meaning, Variants, Source, KankenLevel, Synonyms |
-| 旧字体 | Shinjitai | Kanji | add. Remarks |
+| 旧字体 | Shinjitai | Kanji | Notes |
 | 書き取り | SentenceFront, with the word underlined in kana, and Disambiguation | The kanji underlined in SentenceBack | Kanji, Kana, Meaning |
 
 For 四字熟語, the half to write is picked at random each time. 旧字体 that differ from

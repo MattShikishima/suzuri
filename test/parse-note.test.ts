@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseNote } from '../scripts/parse-note.ts';
+import { parseNote, withIds } from '../scripts/parse-note.ts';
 
 const parseAll = (fields: Record<string, string>) => parseNote((name) => fields[name] ?? '');
 const parse = (fields: Record<string, string>) => {
@@ -91,7 +91,7 @@ test('asks for either half of a 四字熟語', () => {
 test('reads a 旧字体 note', () => {
   const question = { before: '旧字体：', reading: '亜', after: '', answers: ['亞'], mistake: '亜', meaning: '' };
   assert.deepEqual(parse({ Shinjitai: '亜', Kanji: '<span lang="ko">亞</span>' }), question);
-  assert.deepEqual(parse({ Shinjitai: '関西弁', Kanji: '辯', 'add. Remarks': 'x' }), {
+  assert.deepEqual(parse({ Shinjitai: '関西弁', Kanji: '辯', Notes: 'x' }), {
     ...question,
     before: '旧字体：関西',
     reading: '弁',
@@ -196,10 +196,17 @@ test('shortens what nobody could read in time', () => {
   assert.deepEqual(ask(`${short}。${short}、`, `る。${long}。`), [`${short}。${short}、`, 'べる。']);
   assert.deepEqual(ask(`${long}。${long}！${short}、`, `る。${short}。`), [`${short}、`, `べる。${short}。`]);
   assert.deepEqual(ask(`${long}、${long}、${short}、`, `て、${long}、${long}。`), [`…${short}、`, `べて、${long}…`]);
+  assert.deepEqual(ask(`${long}　${short}`, `て　${long}　${long}`), [`…${short}`, `べて　${long}…`], 'line breaks');
   assert.deepEqual(ask(long, long), [long, `べ${long}`], 'nowhere to cut');
 });
 
 test('rejects notes without a reading or an answer', () => {
   assert.equal(parse({ 問題: '読みなし', Kanji: '褌' }), null);
   assert.equal(parse({ 問題: '【フンドシ】', Kanji: '' }), null);
+});
+
+test('gives each way to ask a note an ID of its own', () => {
+  const [first, second] = [parse(writing)!, parse({ 問題: '【フンドシ】', Kanji: '褌' })!];
+  assert.deepEqual(withIds(7, [first, second]).map(({ id }) => id), ['7/1', '7/2']);
+  assert.deepEqual(withIds(7, [first]), [{ ...first, id: '7' }]);
 });

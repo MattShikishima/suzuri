@@ -90,7 +90,7 @@ function parseKyujitai(field: Field): Question | [] | null {
     after: after!,
     answers: [old],
     mistake: modern!,
-    meaning: plain(field('add. Remarks')),
+    meaning: plain(field('Notes')),
   };
 }
 
@@ -125,11 +125,11 @@ function align(written: string, spoken: string) {
 /** Nobody can read more than this and also write in time. */
 const LONGEST = 100;
 
-/** While it is too long, leave out sentences at the start or the end, and then parts of the sentence itself. */
+/** While it is too long, leave out sentences at the start or the end, and then parts between commas or line breaks. */
 function shorten(before: string, after: string): [string, string] {
   for (const [first, last, mark] of [
-    [/^[^。！？\u3000]*[。！？\u3000]+(?=.)/u, /(?<=[。！？\u3000])[^。！？\u3000]+[。！？\u3000]*$/u, ''],
-    [/^[^、]*、(?=.)/u, /、[^、]*$/u, '…'],
+    [/^[^。！？]*[。！？]+\s*(?=.)/u, /(?<=[。！？])[^。！？]+[。！？]*$/u, ''],
+    [/^[^、\u3000]*[、\u3000]+(?=.)/u, /[、\u3000]+[^、\u3000]*$/u, '…'],
   ] as const) {
     while (length(before + after) > LONGEST) {
       const [canStart, canEnd] = [first.test(before), last.test(after)];
@@ -184,6 +184,11 @@ function parseWriting(field: Field): Question | null {
     answers: [kanji, ...(SPELLINGS.get(`${kanji}/${gap}`) ?? [])],
     meaning: `${word}（${reading}）\n${plain(field('Meaning')).replace(/\s*\n\s*/g, '\n')}`.trim(),
   };
+}
+
+/** Give the ways to ask a note permanent IDs. This has to happen before any of them are left out. */
+export function withIds(noteId: number, ways: readonly Question[]): Question[] {
+  return ways.map((question, i) => ({ id: ways.length === 1 ? `${noteId}` : `${noteId}/${i + 1}`, ...question }));
 }
 
 /**

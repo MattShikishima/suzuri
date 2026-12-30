@@ -4,7 +4,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { KanjiFile } from '../server/grade.ts';
 import type { Deck, Question } from '../server/questions.ts';
-import { parseNote } from './parse-note.ts';
+import { parseNote, withIds } from './parse-note.ts';
 
 const requests = process.argv.slice(2);
 if (!requests.length) {
@@ -23,6 +23,7 @@ async function anki<T>(action: string, params: object): Promise<T> {
 }
 
 interface Note {
+  noteId: number;
   fields: Record<string, { value: string }>;
 }
 
@@ -53,7 +54,7 @@ for (const request of requests) {
       unreadable.push(field('問題') || field('Sentence') || field('SentenceFront') || field('Shinjitai') || '(no question field)');
       continue;
     }
-    const all = [parsed].flat();
+    const all = withIds(note.noteId, [parsed].flat());
     if (!all.length) {
       tooSimilar.push(field('Shinjitai'));
       continue;

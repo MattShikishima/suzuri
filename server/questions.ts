@@ -1,4 +1,6 @@
 export interface Question {
+  /** Stays the same when the deck is imported again: the Anki note's ID, with /1 or /2 for one of two ways to ask it. */
+  id?: string;
   before: string;
   /** The part to write in kanji: its reading, or ◯◯ if there are choices. */
   reading: string;
