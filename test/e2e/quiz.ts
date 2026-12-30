@@ -168,12 +168,14 @@ export class Player {
 export interface Options {
   deck?: Question[];
   points?: number;
+  /** Time for one kanji. */
+  seconds?: number;
   /** Play inside a stand-in for Discord, instead of ordinary tabs. */
   discord?: boolean;
 }
 
 /** Build the page, start a quiz and a browser, and clean everything up after the test. */
-export async function startQuiz(t: TestContext, { deck = DECK, points = 2, discord = false }: Options = {}) {
+export async function startQuiz(t: TestContext, { deck = DECK, points = 2, seconds = 30, discord = false }: Options = {}) {
   const folder = mkdtempSync(join(tmpdir(), 'suzuri-'));
   t.after(() => rmSync(folder, { recursive: true }));
   const site = join(folder, 'site');
@@ -189,7 +191,7 @@ export async function startQuiz(t: TestContext, { deck = DECK, points = 2, disco
     const web = startWeb({
       site,
       questions: () => deck,
-      settings: () => ({ deck: '試し', points, seconds: 30 }),
+      settings: () => ({ deck: '試し', points, seconds }),
       read: (boxes) => readBoxes(toLines(boxes)),
       grade: (boxes, readings, { answers, mistake }, shown) =>
         grade(toLines(boxes), readings, answers, known, { mistake, variants, shown: toLines(shown) }),

@@ -19,12 +19,11 @@ export class Pad {
   readonly strokes: Stroke[] = [];
   /** Called when a stroke is finished. */
   onStroke: () => void = () => {};
-  /** Turn off to keep the writing as it is. */
-  enabled = true;
 
   readonly #canvas: HTMLCanvasElement;
   readonly #ctx: CanvasRenderingContext2D;
   #active: { pointerId: number; stroke: Stroke } | null = null;
+  #enabled = true;
   #frame = 0;
   #guide: FlatStroke[] = [];
 
@@ -40,6 +39,13 @@ export class Pad {
     canvas.addEventListener('pointercancel', (e) => this.#end(e));
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     new ResizeObserver(() => this.#resize()).observe(canvas);
+  }
+
+  /** Turn off to keep the writing as it is. This ends a stroke that is still being written. */
+  set enabled(enabled: boolean) {
+    this.#enabled = enabled;
+    // The pen may go on moving once the box is hidden, where its place can't be measured.
+    if (!enabled) this.#finish();
   }
 
   /** Strokes to show under the writing, in the units of KanjiVG. They are not part of it. */
@@ -61,7 +67,7 @@ export class Pad {
 
   #start(e: PointerEvent): void {
     // Ignore side buttons, and a palm or second pointer during a stroke.
-    if (e.button !== 0 || this.#active || !this.enabled) return;
+    if (e.button !== 0 || this.#active || !this.#enabled) return;
     e.preventDefault();
     this.#canvas.setPointerCapture(e.pointerId);
     const stroke: Stroke = [this.#point(e)];
@@ -81,7 +87,11 @@ export class Pad {
   }
 
   #end(e: PointerEvent): void {
-    if (e.pointerId !== this.#active?.pointerId) return;
+    if (e.pointerId === this.#active?.pointerId) this.#finish();
+  }
+
+  #finish(): void {
+    if (!this.#active) return;
     this.#active = null;
     this.onStroke();
   }
@@ -149,7 +159,10 @@ export class Pad {
         // gradually, in short steps, so the line swells instead of stepping.
         const [toX, toY] = [point.x * size, point.y * size];
         const toPressure = pressure + (point.pressure - pressure) * 0.4;
-        const steps = Math.max(1, Math.ceil(Math.hypot(toX - x, toY - y) / (size / 200)));
+        const length = Math.hypot(toX - x, toY - y);
+        // A point outside of any size would take forever to reach.
+        if (!Number.isFinite(length)) continue;
+        const steps = Math.max(1, Math.ceil(length / (size / 200)));
         const [stepX, stepY] = [(toX - x) / steps, (toY - y) / steps];
         const stepPressure = (toPressure - pressure) / steps;
         for (let step = 0; step < steps; step++) {
