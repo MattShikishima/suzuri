@@ -302,6 +302,16 @@ test('hands over the last answer that was granted, just as it came', () => {
   assert.deepEqual(granted, [{ id: 'a', answers: ['匕首', '合口'], boxes: REFUSED }]);
 });
 
+test('keeps writing to itself that was granted after a hint', () => {
+  game.start();
+  game.hint('a', 1);
+  refuseAki(1);
+  game.appeal('a', 1);
+  game.agree('b', 1, 'a');
+  assert.equal(score('a'), 1);
+  assert.deepEqual(granted, []);
+});
+
 test('only lets a player ask while the answer to that question is shown', () => {
   game.start();
   game.submit('a', 1, REFUSED, []);

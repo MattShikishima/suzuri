@@ -42,7 +42,10 @@ export interface GameOptions {
   onChange: () => void;
   /** A question ended. Called just before onChange. */
   onReveal: (writing: Writing[]) => void;
-  /** A refused answer got the point after all. `boxes` is the writing as it came. */
+  /**
+   * A refused answer got the point after all, without a hint, which could have been the
+   * reason for refusing it. `boxes` is the writing as it came.
+   */
   onGranted: (id: string, question: Question, boxes: FlatStroke[][]) => void;
   onOver: (summary: Summary) => void;
   /** Everyone has been gone for EMPTY_LIMIT. */
@@ -326,7 +329,7 @@ export class Game {
     player.appealing = false;
     player.score++;
     this.#asked.at(-1)!.solvedBy.push(player.id);
-    this.#options.onGranted(player.id, this.#question!, this.#writing.get(player.id)!);
+    if (!player.hints) this.#options.onGranted(player.id, this.#question!, this.#writing.get(player.id)!);
   }
 
   #advance(): void {
