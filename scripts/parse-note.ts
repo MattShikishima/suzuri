@@ -94,40 +94,92 @@ function parseKyujitai(field: Field): Question | [] | null {
   };
 }
 
-/** The text before, inside and after an underline, on one line. */
-function underlined(html: string): string[] {
-  const text = plain(html.replace(/<\/?div>/g, '<br>').replace(/<\/?u>/g, '\0'));
-  return text.replace(/\s*\n\s*/g, '\u3000').split('\0');
+/**
+ * The text before, inside and after an underline, on one line. If more is underlined,
+ * only the first part counts. The middle is missing if nothing is.
+ */
+function underlined(html: string): [before: string, inside: string | undefined, after: string] {
+  const text = plain(
+    html
+      .replace(/<\/?div>/g, '<br>')
+      // One word can have two underlines next to each other.
+      .replace(/<\/u>(\s*)<u>/g, '$1')
+      .replace(/<\/?u>/g, '\0'),
+  );
+  const [before, inside, ...after] = text
+    .replace(/\s*\n\s*/g, '\u3000')
+    // Footnotes of Wikipedia, such as [1] and [注釈 1].
+    .replace(/\[(?:\p{Script=Han}+ )?\d+\]/gu, '')
+    .split('\0');
+  return [before!, inside, after.join('')];
+}
+
+/** Find the reading of the kanji in a word that has kana only around them. */
+function align(written: string, spoken: string) {
+  const [, lead, kanji, tail] = /^(\P{Script=Han}*)(\p{Script=Han}+)(\P{Script=Han}*)$/u.exec(written) ?? [];
+  if (!kanji || !spoken.startsWith(lead!) || !spoken.endsWith(tail!)) return null;
+  const gap = spoken.slice(lead!.length, spoken.length - tail!.length);
+  return gap ? { lead: lead!, kanji, gap, tail: tail! } : null;
+}
+
+/** Nobody can read more than this and also write in time. */
+const LONGEST = 100;
+
+/** While it is too long, leave out sentences at the start or the end, and then parts of the sentence itself. */
+function shorten(before: string, after: string): [string, string] {
+  for (const [first, last, mark] of [
+    [/^[^。！？\u3000]*[。！？\u3000]+(?=.)/u, /(?<=[。！？\u3000])[^。！？\u3000]+[。！？\u3000]*$/u, ''],
+    [/^[^、]*、(?=.)/u, /、[^、]*$/u, '…'],
+  ] as const) {
+    while (length(before + after) > LONGEST) {
+      const [canStart, canEnd] = [first.test(before), last.test(after)];
+      if (canStart && (!canEnd || before.length > after.length)) before = mark + before.replace(first, '');
+      else if (canEnd) after = after.replace(last, '') + mark;
+      else break;
+    }
+  }
+  return [before, after];
 }
 
 /** A 書き取り note underlines a word, in kana on the front and in kanji on the back. */
 function parseWriting(field: Field): Question | null {
-  const [word, reading, front, back] = [
-    plain(field('Kanji')),
-    plain(field('Kana')),
-    underlined(field('SentenceFront')),
-    underlined(field('SentenceBack')),
-  ];
-  if (front.length !== 3) return null;
-  const [before, asked, after] = front as [string, string, string];
-  // A few backs have no underline. The word itself will do, in its dictionary form.
-  const [written, spoken] = back.length === 3 ? [back[1]!, asked] : [word, reading];
-  const [, lead, kanji, tail] = /^(\P{Script=Han}*)(\p{Script=Han}+)(\P{Script=Han}*)$/u.exec(written) ?? [];
-  if (!kanji || !spoken.startsWith(lead!) || !spoken.endsWith(tail!)) return null;
-  const gap = spoken.slice(lead!.length, spoken.length - tail!.length);
-  if (!gap || !asked.startsWith(lead + gap)) return null;
+  const [word, reading] = [plain(field('Kanji')), plain(field('Kana'))];
+  const [front, back] = [underlined(field('SentenceFront')), underlined(field('SentenceBack'))];
+  const asked = front[1];
+  if (!asked) return null;
+  const usual = align(word, reading);
+
+  // The back has the word as it is used here. If it is in kana there as well, the word itself will do.
+  let found = /\p{Script=Han}/u.test(back[1] ?? '') ? align(back[1]!, asked) : usual;
+  let [before, after] = [front[0], front[2]];
+  if (found && asked.startsWith(found.lead + found.gap)) {
+    after = asked.slice(found.lead.length + found.gap.length) + after;
+  } else {
+    // Some fronts have the dictionary form, which doesn't fit the sentence. The back does.
+    if (!usual || !back[1]?.startsWith(usual.lead + usual.kanji)) return null;
+    found = usual;
+    before = back[0];
+    after = back[1].slice(usual.lead.length + usual.kanji.length) + back[2];
+    // The other kanji would be shown, but not how they are read.
+    if (/^\P{Script=Han}*\p{Script=Han}/u.test(back[1].slice(usual.lead.length + usual.kanji.length))) return null;
+  }
+  const { lead, kanji, gap } = found;
   // The word can be longer than what is underlined, or the other way round.
   const own = word.replace(/\P{Script=Han}/gu, '');
   if (!own || (!own.includes(kanji) && !kanji.includes(own))) return null;
-  if ((before + after).includes(kanji)) return null;
+
+  [before, after] = shorten(before + lead, after);
+  // Hide the answer where the sentence repeats it. A single kanji could be read in another way there.
+  if (length(kanji) === 1 && (before + after).includes(kanji)) return null;
+  [before, after] = [before, after].map((text) => text.replaceAll(kanji, '〇'.repeat(length(kanji)))) as [string, string];
 
   const note = plain(field('Disambiguation'))
-    .replace(/^[x☓]/, '×')
+    .replace(/(?<![^\s・、])[xX☓✕](?=\S)/gu, '×')
     .replace(/\p{Script=Han}/gu, (character) => (kanji.includes(character) ? '〇' : character));
   return {
-    before: before + lead,
+    before,
     reading: gap,
-    after: asked.slice(lead!.length + gap.length) + after,
+    after,
     ...(note && { choices: note }),
     answers: [kanji, ...(SPELLINGS.get(`${kanji}/${gap}`) ?? [])],
     meaning: `${word}（${reading}）\n${plain(field('Meaning')).replace(/\s*\n\s*/g, '\n')}`.trim(),

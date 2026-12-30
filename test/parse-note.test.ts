@@ -150,9 +150,53 @@ test('rejects a word that a row of boxes or the sentence spoils', () => {
   const reject = (fields: Record<string, string>, reason: string) => assert.equal(parse({ ...writing, ...fields }), null, reason);
   reject({ Kanji: '繰り返す', SentenceFront: '<u>くりかえす</u>', SentenceBack: '<u>繰り返す</u>' }, 'kana between the kanji');
   reject({ SentenceFront: '<u>しらべ</u>て調査', SentenceBack: '<u>調べ</u>て調査' }, 'the answer is in the sentence');
-  reject({ SentenceFront: '<u>しらべ</u>と<u>しらべ</u>' }, 'two gaps');
   reject({ SentenceBack: '辞書で<u>比べましょう</u>。' }, 'the back has another word');
-  reject({ SentenceFront: '辞書で<u>しらべま</u>しょう' }, 'the underlines differ');
+});
+
+test('understands the ways in which notes underline a word', () => {
+  const ask = (fields: Record<string, string>) => {
+    const { before, reading, after, answers } = parse({ ...writing, ...fields })!;
+    return [before, reading, after, answers[0]];
+  };
+  assert.deepEqual(
+    ask({ SentenceFront: 'よく<u>しら</u><u>べて</u>', SentenceBack: 'よく<u>調べて</u>' }),
+    ['よく', 'しら', 'べて', '調'],
+    'in two parts',
+  );
+  assert.deepEqual(
+    ask({ SentenceFront: '<u>しらべる</u>なら<u>しらべる</u>で', SentenceBack: '<u>調べる</u>なら<u>調べる</u>で' }),
+    ['', 'しら', 'べるならしらべるで', '調'],
+    'more than once',
+  );
+  assert.deepEqual(
+    ask({ SentenceFront: 'よく<u>しらべて</u>', SentenceBack: 'よく<u>シラベテ</u>' }),
+    ['よく', 'しら', 'べて', '調'],
+    'only in kana',
+  );
+  assert.deepEqual(
+    ask({ SentenceFront: 'よく<u>しらべる</u>ください', SentenceBack: 'よく<u>調べて</u>ください' }),
+    ['よく', 'しら', 'べてください', '調'],
+    'in its dictionary form where that is wrong',
+  );
+});
+
+test('hides the answer where the sentence repeats it, and footnotes', () => {
+  const crab = { Kanji: '沢蟹', Kana: 'さわがに', SentenceFront: '<u>さわがに</u>[注 1]は沢蟹科[2]の[一]種', SentenceBack: '<u>沢蟹</u>は沢蟹科の[一]種' };
+  assert.equal(parse(crab)!.after, 'は〇〇科の[一]種');
+});
+
+test('shortens what nobody could read in time', () => {
+  const ask = (before: string, after: string) => {
+    const question = parse({ ...writing, SentenceFront: `${before}<u>しらべ</u>${after}`, SentenceBack: `${before}<u>調べ</u>${after}` })!;
+    return [question.before, question.after];
+  };
+  const [long, short] = ['あ'.repeat(60), 'い'.repeat(20)];
+  assert.deepEqual(ask(`${short}。`, `る。${long}。`), [`${short}。`, `べる。${long}。`], 'just short enough');
+  assert.deepEqual(ask(`${long}。${short}、`, `る。${long}。`), [`${short}、`, `べる。${long}。`]);
+  assert.deepEqual(ask(`${short}。${short}、`, `る。${long}。`), [`${short}。${short}、`, 'べる。']);
+  assert.deepEqual(ask(`${long}。${long}！${short}、`, `る。${short}。`), [`${short}、`, `べる。${short}。`]);
+  assert.deepEqual(ask(`${long}、${long}、${short}、`, `て、${long}、${long}。`), [`…${short}、`, `べて、${long}…`]);
+  assert.deepEqual(ask(long, long), [long, `べ${long}`], 'nowhere to cut');
 });
 
 test('rejects notes without a reading or an answer', () => {
