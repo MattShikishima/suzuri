@@ -12,7 +12,7 @@ async function startWriting(t: TestContext, size?: { width: number; height: numb
   await aki.click('#main');
   await aki.see('#main', 'Submit');
   const devtools = await aki.page.context().newCDPSession(aki.page);
-  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...touchPoints: { x: number; y: number }[]) =>
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel', ...touchPoints: { x: number; y: number }[]) =>
     devtools.send('Input.dispatchTouchEvent', { type, touchPoints });
   return { aki, problems, touch };
 }
@@ -40,6 +40,16 @@ test('a pen takes over from the palm, wherever that landed', async (t) => {
   await touch('touchEnd');
   assert.deepEqual(await submit(aki), [3]);
   assert.deepEqual(problems, []);
+});
+
+test('takes back what the palm wrote if the tablet ends its touch', async (t) => {
+  const { aki, touch } = await startWriting(t);
+  const { x, y } = await aki.box(0);
+  await touch('touchStart', { x: x + 200, y: y + 200 });
+  await touch('touchMove', { x: x + 150, y: y + 250 });
+  await touch('touchCancel');
+  await aki.write('二');
+  assert.deepEqual(await submit(aki), [2]);
 });
 
 test('fingers can write where there is no pen, one at a time', async (t) => {
@@ -114,7 +124,10 @@ test('a phone shows one large box, and the others to choose from', async (t) => 
   await aki.write('山川');
   await aki.click('#main');
   await aki.see('#result', 'Not quite. I read that as 山川.');
-  await aki.box(0);
+  const { x, y } = (await aki.quiz.locator('#boxes canvas').first().boundingBox())!;
+  await touch('touchStart', { x: x + 20, y: y + 20 });
+  await touch('touchEnd');
+  assert.ok((await width(0)) > 300, 'a finger can choose, though only the pen writes');
   await aki.click('#undo');
   assert.ok((await width(1)) > 300, 'shows what was undone');
   assert.deepEqual(await submit(aki), [3, 2]);

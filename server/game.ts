@@ -80,6 +80,8 @@ export class Game {
   #idle = 0;
   /** Everyone who has tried a question in this game. */
   #active = new Set<string>();
+  /** Whoever pressed Start. */
+  #starter: string | null = null;
   /** What each player last submitted for the current question, as it came. */
   #writing = new Map<string, Omit<Writing, 'id'>>();
   /** The time is up, but some writing may still be on its way. */
@@ -158,7 +160,9 @@ export class Game {
    */
   settingsChosen(by: string): Settings | null {
     if (this.playing && !sameSettings(this.#settings, this.#options.settings())) {
-      const active = this.#present.some(({ id }) => this.#active.has(id));
+      // Whoever pressed Start may well be writing, but not through more than one question.
+      const starter = this.#asked.length ? null : this.#starter;
+      const active = this.#present.some(({ id }) => this.#active.has(id) || id === starter);
       if (active && !this.#players.get(by)?.connected) {
         this.#options.onChange();
         return this.#settings;
@@ -173,7 +177,7 @@ export class Game {
     return null;
   }
 
-  start(): void {
+  start(by: string | null = null): void {
     if (this.playing) return;
     const settings = this.#options.settings();
     if (settings.deck !== this.#settings.deck) this.#queue = [];
@@ -181,6 +185,7 @@ export class Game {
     this.#idle = 0;
     this.#asked = [];
     this.#active.clear();
+    this.#starter = by;
     for (const player of this.#players.values()) {
       if (player.connected) player.score = 0;
       else this.#players.delete(player.id);
@@ -211,7 +216,10 @@ export class Game {
     if (!player) return null;
     this.#try(id);
     const grade = this.#options.grade(boxes, readings, this.#question!, this.#copyable(id, boxes));
-    this.#writing.set(id, { boxes, readAs: grade.readAs });
+    // Someone who was writing it again when the time ran out may still ask for the point for the whole word.
+    const { answers } = this.#question!;
+    const unfinished = this.#closing && !fits(boxes, answers) && fits(this.#writing.get(id)?.boxes ?? [], answers);
+    if (!unfinished) this.#writing.set(id, { boxes, readAs: grade.readAs });
     if (grade.answer) {
       const first = ![...this.#players.values()].some((other) => other.status === 'correct');
       player.status = 'correct';
@@ -221,6 +229,11 @@ export class Game {
       this.#options.onChange();
     }
     return grade;
+  }
+
+  /** Whether this is just what the player submitted last. */
+  isGraded(id: string, boxes: FlatStroke[][]): boolean {
+    return JSON.stringify(this.#writing.get(id)?.boxes) === JSON.stringify(boxes);
   }
 
   /** Everything that players had written when the time ran out is graded. */
@@ -321,6 +334,15 @@ export class Game {
 
   get number(): number {
     return this.#number;
+  }
+
+  /** The time is up, and what was written so far is still being collected. */
+  get closing(): boolean {
+    return this.#closing;
+  }
+
+  get empty(): boolean {
+    return !this.#present.length;
   }
 
   #try(id: string): void {
@@ -433,7 +455,9 @@ export class Game {
     if (ms === null) return;
     this.#deadline = Date.now() + ms;
     this.#timer = setTimeout(() => {
-      if (this.#phase === 'reveal') this.#advance();
+      // After so long, someone alone has gone away.
+      if (this.#phase === 'reveal' && this.#noHurry) this.end();
+      else if (this.#phase === 'reveal') this.#advance();
       else if (this.#closing) this.#reveal();
       else this.#close();
     }, ms);

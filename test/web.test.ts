@@ -170,13 +170,13 @@ test('keeps going when a message causes an error', { timeout: 10_000 }, async (t
   await player.wait('game', (message) => message.game.phase === 'question');
 });
 
-test('grades one answer at a time from each player, whatever they connect with', async (t) => {
-  let graded = 0;
+test('grades one answer at a time from each player, and of those that come too soon the newest', async (t) => {
+  const graded: number[] = [];
   const port = await start(t, {
-    grade: () => {
-      graded++;
-      // Grading holds everything up for longer than the gap between answers.
-      const end = Date.now() + 600;
+    grade: (boxes) => {
+      graded.push(boxes[0]![0]![0]!);
+      // Grading holds everything up for a while.
+      const end = Date.now() + 100;
       while (Date.now() < end);
       return { answer: null, readAs: '？' };
     },
@@ -188,12 +188,15 @@ test('grades one answer at a time from each player, whatever they connect with',
   await tablet.wait('welcome');
   desk.send({ type: 'start' });
   await tablet.wait('game', (message) => message.game.phase === 'question');
-  const answer = { type: 'submit', number: 1, boxes: [[[0.1, 0.2, 0.3, 0.4]]] };
-  for (let i = 0; i < 4; i++) for (const device of [desk, tablet]) device.send(answer);
-  // From the tablet, so that its own answers come first.
+  const started = Date.now();
+  for (let i = 1; i <= 4; i++) desk.send({ type: 'submit', number: 1, boxes: [[[i, 0]]] });
+  for (let i = 5; i <= 8; i++) tablet.send({ type: 'submit', number: 1, boxes: [[[i, 0]]] });
+  for (let i = 0; graded.length < 3 && i < 200; i++) await new Promise((resolve) => setTimeout(resolve, 10));
   tablet.send({ type: 'give up', number: 1 });
   await desk.wait('game', (message) => message.game.phase === 'reveal');
-  assert.equal(graded, 1);
+  assert.equal(graded[0], 1);
+  assert.deepEqual(graded.slice(1).sort(), [4, 8]);
+  assert.ok(Date.now() - started > 1000, 'half a second between them');
 });
 
 test('runs a game, hides the answer, and survives nonsense', async (t) => {
@@ -265,6 +268,81 @@ test('waits for unsent writing from everyone once the time is up', { timeout: 10
   assert.deepEqual(game.players.map(({ status }) => status), ['correct', 'writing', 'writing']);
   const { writing } = await ben.wait('writing');
   assert.deepEqual(writing, [{ id: '1', boxes: [[[1, 1]]], readAs: '匕' }]);
+});
+
+/** A question whose time runs out at once, with a player on several connections. */
+async function startClosing(t: TestContext, devices: number) {
+  const graded: number[] = [];
+  const port = await start(t, {
+    settings: () => ({ deck: '諺', points: 5, seconds: -9.95 }),
+    grade: (boxes) => {
+      graded.push(boxes[0]![0]![0]!);
+      return { answer: null, readAs: '？' };
+    },
+  });
+  const first = await connect(t, port);
+  first.send({ type: 'join', code: 'good', instanceId: 'i' });
+  const { session } = await first.wait('welcome');
+  const comeBack = async () => {
+    const device = await connect(t, port);
+    device.send({ type: 'resume', session });
+    await device.wait('welcome');
+    return device;
+  };
+  const all = [first];
+  while (all.length < devices) all.push(await comeBack());
+  first.send({ type: 'start' });
+  await Promise.all(all.map((device) => device.wait('time up')));
+  return { graded, all, comeBack };
+}
+
+test('asks somebody who comes back just then for their unsent writing as well', { timeout: 10_000 }, async (t) => {
+  const { graded, all, comeBack } = await startClosing(t, 2);
+  all[1]!.socket.terminate();
+  const again = await comeBack();
+  await again.wait('time up', ({ number }) => number === 1);
+  again.send({ type: 'last', number: 1, boxes: [[[7, 7]]] });
+  await again.wait('graded');
+  all[0]!.send({ type: 'last', number: 1, boxes: [] });
+  await again.wait('game', ({ game }) => game.phase === 'reveal');
+  assert.deepEqual(graded, [7]);
+});
+
+test('grades unsent writing from a few devices of one player, but not from any number', { timeout: 10_000 }, async (t) => {
+  const { graded, all } = await startClosing(t, 8);
+  for (const [i, device] of all.entries()) device.send({ type: 'last', number: 1, boxes: [[[i, i]]] });
+  await all[0]!.wait('game', ({ game }) => game.phase === 'reveal');
+  assert.equal(graded.length, 3);
+});
+
+test('does not grade the same writing again when the time is up', { timeout: 10_000 }, async (t) => {
+  const { graded, all } = await startClosing(t, 2);
+  for (const device of all) device.send({ type: 'last', number: 1, boxes: [[[3, 3]]] });
+  await all[0]!.wait('game', ({ game }) => game.phase === 'reveal');
+  assert.deepEqual(graded, [3]);
+});
+
+test('names the quiz that is being played, not one that everyone has left', async (t) => {
+  let [deck, room] = ['諺', 'r'];
+  const { port, running } = await startAll(t, {
+    settings: () => ({ deck, points: 5, seconds: 60 }),
+    identify: async () => ({ id: '1', name: 'Aki', room, channelId: 'c' }),
+  });
+  const play = async () => {
+    const player = await connect(t, port);
+    player.send({ type: 'join', code: 'good', instanceId: 'i' });
+    await player.wait('welcome');
+    player.send({ type: 'start' });
+    await player.wait('game', ({ game }) => game.phase === 'question');
+    return player;
+  };
+  const old = await play();
+  old.socket.terminate();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(running('c')?.deck, '諺', 'somebody may come back');
+  [deck, room] = ['国字', 's'];
+  await play();
+  assert.equal(running('c')?.deck, '国字');
 });
 
 test('lets a player go on after the network fails', async (t) => {

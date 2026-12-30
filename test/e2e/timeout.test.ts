@@ -4,13 +4,23 @@ import { startQuiz } from './quiz.ts';
 
 const deck = [{ before: '高い', reading: 'やま', after: 'に登る', answers: ['山'], meaning: 'まわりより高い所' }];
 
-test('someone who is still writing when the time runs out can go on', async (t) => {
+test('someone who is still writing when the time runs out can go on', { timeout: 30_000 }, async (t) => {
   const { open, problems } = await startQuiz(t, { deck, seconds: 2 });
   const aki = await open('Aki');
   await aki.see('#players', 'Aki');
   await aki.click('#main');
   await aki.see('#main', 'Submit');
   const box = await aki.box(0);
+  // The moment that matters: the pen moves after the box is hidden, but before it is drawn again.
+  await aki.page.evaluate(() => {
+    const boxes = document.querySelector<HTMLElement>('#boxes')!;
+    const canvas = boxes.querySelector('canvas')!;
+    let pointerId = 0;
+    boxes.addEventListener('pointerdown', (e) => (pointerId = e.pointerId));
+    new MutationObserver(() => {
+      if (boxes.hidden) canvas.dispatchEvent(new PointerEvent('pointermove', { pointerId, clientX: 200, clientY: 200, bubbles: true }));
+    }).observe(boxes, { attributes: true, attributeFilter: ['hidden'] });
+  });
   await aki.page.mouse.move(box.x + 50, box.y + 50);
   await aki.page.mouse.down();
   // Go on moving after the box is gone.
@@ -46,7 +56,22 @@ test('submits what is written when the time runs out', async (t) => {
   assert.deepEqual(problems, []);
 });
 
-test('does not submit the same writing twice', async (t) => {
+test('grades an answer that is submitted again at once', async (t) => {
+  const { open } = await startQuiz(t, { deck, seconds: 20 });
+  const aki = await open('Aki');
+  await aki.see('#players', 'Aki');
+  await aki.click('#main');
+  await aki.see('#main', 'Submit');
+  await aki.write('川');
+  await aki.page.keyboard.press('Enter');
+  await aki.write('山');
+  await aki.page.keyboard.press('Enter');
+  await aki.see('#result', 'Correct!');
+  const sent = aki.sent.map((message) => JSON.parse(message).type).filter((type) => type === 'submit');
+  assert.equal(sent.length, 2);
+});
+
+test('does not grade the same writing twice', async (t) => {
   const { open } = await startQuiz(t, { deck, seconds: 4 });
   const aki = await open('Aki');
   await aki.see('#players', 'Aki');

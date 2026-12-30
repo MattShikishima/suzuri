@@ -56,6 +56,8 @@ interface Room {
   freeAt: Map<string, number>;
   /** Connections that have yet to send what was written when the time ran out. */
   owing: Set<WebSocket>;
+  /** How many of those each player has had graded for this question. */
+  lasts: Map<string, number>;
 }
 
 const TYPES: Record<string, string> = {
@@ -66,6 +68,8 @@ const TYPES: Record<string, string> = {
 const LOGIN_LIMIT = 20_000;
 const PING_EVERY = 30_000;
 const SUBMIT_GAP = 500;
+/** Somebody may have the canvas open on several devices, but not on any number of them. */
+const MOST_LASTS = 3;
 
 export function startWeb(options: WebOptions): Web {
   // Only files that exist now can be served, so paths can't lead anywhere else.
@@ -120,10 +124,14 @@ export function startWeb(options: WebOptions): Web {
       onChange: () => sendAll({ type: 'game', game: room.game.view() }),
       onTimeUp: (number) => {
         room.owing = new Set(sockets.keys());
+        room.lasts.clear();
         sendAll({ type: 'time up', number });
         if (!sockets.size) game.finish(number);
       },
-      onReveal: (writing) => sendAll({ type: 'writing', writing }),
+      onReveal: (writing) => {
+        room.owing.clear();
+        sendAll({ type: 'writing', writing });
+      },
       onOver: (summary) => {
         const post: Promise<void> = options
           .onOver(channelId, summary)
@@ -136,7 +144,7 @@ export function startWeb(options: WebOptions): Web {
         for (const [session, identity] of sessions) if (identity.room === key) sessions.delete(session);
       },
     });
-    const room: Room = { game, channelId, sockets, freeAt: new Map(), owing: new Set() };
+    const room: Room = { game, channelId, sockets, freeAt: new Map(), owing: new Set(), lasts: new Map() };
     rooms.set(key, room);
     return room;
   }
@@ -149,6 +157,7 @@ export function startWeb(options: WebOptions): Web {
     let loggingIn = false;
     let refused = false;
     let alive = true;
+    let newest: ToServer | null = null;
 
     const tooSlow = setTimeout(() => !player && socket.close(), LOGIN_LIMIT);
     const pings = setInterval(() => {
@@ -172,6 +181,10 @@ export function startWeb(options: WebOptions): Web {
       room.game.join(identity.id, identity.name);
       const hint = room.game.hintOf(identity.id);
       if (hint) send(socket, { type: 'hint', ...hint });
+      if (room.game.closing) {
+        room.owing.add(socket);
+        send(socket, { type: 'time up', number: room.game.number });
+      }
     }
 
     /** Turn someone away. They need a new connection to try again. */
@@ -198,7 +211,7 @@ export function startWeb(options: WebOptions): Web {
       if (player) {
         const { id, room } = player;
         if (message.type === 'start') {
-          if (!stopping) room.game.start();
+          if (!stopping) room.game.start(id);
         } else if (message.type === 'end') room.game.end();
         else if (message.type === 'give up') room.game.giveUp(id, message.number);
         else if (message.type === 'ready') room.game.ready(id, message.number);
@@ -210,8 +223,12 @@ export function startWeb(options: WebOptions): Web {
           // Only to this player, who may have the canvas open on another device too.
           for (const [other, owner] of room.sockets) if (owner === id) send(other, { type: 'hint', ...hint });
         } else if (message.type === 'submit') {
-          // Grading takes a moment, so one player can't hog the server.
-          if (Date.now() < (room.freeAt.get(id) ?? 0)) return;
+          // Grading takes a moment, so one player can't hog the server. Of the
+          // answers that come too soon, only the newest is graded.
+          for (let wait; (wait = (room.freeAt.get(id) ?? 0) - Date.now()) > 0; ) {
+            if (message !== newest) return;
+            await sleep(Math.min(wait, SUBMIT_GAP));
+          }
           room.freeAt.set(id, Infinity);
           try {
             await submit(player, message.number, message.boxes);
@@ -220,8 +237,12 @@ export function startWeb(options: WebOptions): Web {
           }
         } else if (message.type === 'last' && room.owing.has(socket)) {
           // Only once for each question, so however soon after another answer.
+          const lasts = room.lasts.get(id) ?? 0;
           try {
-            if (message.boxes.length) await submit(player, message.number, message.boxes);
+            if (message.boxes.length && lasts < MOST_LASTS && !room.game.isGraded(id, message.boxes)) {
+              room.lasts.set(id, lasts + 1);
+              await submit(player, message.number, message.boxes);
+            }
           } finally {
             settle(room, message.number);
           }
@@ -256,6 +277,7 @@ export function startWeb(options: WebOptions): Web {
     socket.on('message', (data) => {
       const message = readMessage(String(data));
       if (!message || loggingIn) return;
+      if (message.type === 'submit') newest = message;
       queue = queue
         .then(() => handle(message))
         .catch((error) => console.error(`Could not handle "${message.type}":`, error));
@@ -289,7 +311,11 @@ export function startWeb(options: WebOptions): Web {
   return {
     server,
     stop,
-    running: (channelId) => gamesIn(channelId).find((game) => game.playing)?.settings ?? null,
+    running: (channelId) => {
+      const playing = gamesIn(channelId).filter((game) => game.playing);
+      // Those that everyone has left stay for a moment, in case somebody comes back.
+      return (playing.find((game) => !game.empty) ?? playing[0])?.settings ?? null;
+    },
     settingsChosen: (channelId, by) =>
       gamesIn(channelId)
         .map((game) => game.settingsChosen(by))

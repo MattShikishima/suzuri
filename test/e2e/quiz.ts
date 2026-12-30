@@ -210,11 +210,12 @@ export interface Options {
 export async function startQuiz(t: TestContext, { deck = DECK, points = 2, seconds = 30, discord = false }: Options = {}) {
   await built;
   const results: Summary[] = [];
+  const settings = { deck: '試し', points, seconds };
   const startServer = async (port: number) => {
     const web = startWeb({
       site,
       questions: () => deck,
-      settings: () => ({ deck: '試し', points, seconds }),
+      settings: () => ({ ...settings }),
       read: (boxes) => readBoxes(toLines(boxes)),
       grade: (boxes, readings, { answers, mistake }, shown) =>
         grade(toLines(boxes), readings, answers, known, { mistake, variants, shown: toLines(shown) }),
@@ -264,5 +265,10 @@ export async function startQuiz(t: TestContext, { deck = DECK, points = 2, secon
     await page.goto(discord ? `https://discord.com/${name}` : `http://127.0.0.1:${port}/?name=${encodeURIComponent(name)}`);
     return player;
   }
-  return { open, restart, results, problems };
+  /** As if someone had used /kakitori. */
+  const choose = (deck: string, by: string) => {
+    settings.deck = deck;
+    return web.settingsChosen('c', by);
+  };
+  return { open, restart, choose, results, problems };
 }

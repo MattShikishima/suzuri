@@ -105,6 +105,12 @@ export function formatResults({ settings, standings, questions }: Summary): stri
   return lines.join('\n');
 }
 
+/** A command or button press, and when Discord has the answer to it. */
+interface Answered {
+  interaction: ChatInputCommandInteraction | ButtonInteraction;
+  answered: Promise<unknown>;
+}
+
 /** A warning for whoever starts a quiz where postResults() can only reply to a command or button. */
 function scoresNote(interaction: ChatInputCommandInteraction): string | null {
   const late = 'The scores only arrive if the quiz ends within about 15 minutes of the last /kakitori or 書く press.';
@@ -166,7 +172,7 @@ export class Bot {
   readonly #client = new Client({ intents: [GatewayIntentBits.Guilds] });
   readonly #settings = new Map<string, Settings>();
   /** Recent commands and button presses by channel, newest first. */
-  readonly #recent = new Map<string, (ChatInputCommandInteraction | ButtonInteraction)[]>();
+  readonly #recent = new Map<string, Answered[]>();
 
   /** `decks` are the names to choose from. The first is the usual one. */
   constructor(decks: readonly string[], quizzes: Quizzes) {
@@ -216,8 +222,10 @@ export class Bot {
     } catch {
       // The app is installed without a bot in this server, or it can't post here.
     }
-    for (const interaction of this.#recentIn(channelId)) {
+    for (const { interaction, answered } of this.#recentIn(channelId)) {
       try {
+        // Nothing can follow up before that.
+        await answered;
         return void (await interaction.followUp(message));
       } catch {
         // Try the next one.
@@ -228,12 +236,12 @@ export class Bot {
 
   #recentIn(channelId: string) {
     const recent = this.#recent.get(channelId) ?? [];
-    return recent.filter((interaction) => Date.now() - interaction.createdTimestamp < FOLLOW_UP_LIMIT);
+    return recent.filter(({ interaction }) => Date.now() - interaction.createdTimestamp < FOLLOW_UP_LIMIT);
   }
 
-  #remember(interaction: ChatInputCommandInteraction | ButtonInteraction): void {
+  #remember(interaction: Answered['interaction'], answered: Answered['answered']): void {
     const { channelId } = interaction;
-    this.#recent.set(channelId, [interaction, ...this.#recentIn(channelId)].slice(0, 5));
+    this.#recent.set(channelId, [{ interaction, answered }, ...this.#recentIn(channelId)].slice(0, 5));
   }
 
   async #suggest(interaction: AutocompleteInteraction): Promise<void> {
@@ -273,17 +281,19 @@ export class Bot {
         }
       }
       const button = new ButtonBuilder().setCustomId(OPEN_CANVAS).setLabel('書く').setStyle(ButtonStyle.Primary);
-      await interaction.reply({
+      const reply = interaction.reply({
         content: `**書き取り**: ${describeRules(running ?? settings)}. Press 書く to join.${next}`,
         components: [new ActionRowBuilder<ButtonBuilder>().addComponents(button)],
       });
-      this.#remember(interaction);
+      // Before the reply has arrived, as the scores of a quiz that this has just ended may need it.
+      this.#remember(interaction, reply);
+      await reply;
       const note = scoresNote(interaction);
       if (note) await interaction.followUp({ content: note, flags: MessageFlags.Ephemeral });
     } else if (interaction.isButton() && interaction.customId === OPEN_CANVAS) {
       try {
         await interaction.launchActivity();
-        this.#remember(interaction);
+        this.#remember(interaction, Promise.resolve());
       } catch (error) {
         console.error('Could not launch the Activity:', error);
         await interaction.reply({

@@ -227,8 +227,35 @@ test('lets someone alone take their time over the answer, until somebody comes',
   game.leave('b');
   game.leave('c');
   assert.equal(game.view().remaining, null);
-  mock.timers.tick(REVEAL_ALONE);
-  assert.equal(game.view().number, 2);
+  game.ready('a', 1);
+  game.giveUp('a', 2);
+  assert.equal(game.view().remaining, null, 'for every answer');
+  mock.timers.tick(REVEAL_ALONE - 1);
+  assert.equal(game.view().phase, 'reveal');
+  mock.timers.tick(1);
+  assert.equal(game.view().phase, 'over', 'they must have gone away');
+});
+
+test('keeps a whole refused answer when the time runs out while the player writes it again', () => {
+  const word = new Game({
+    ...QUIET,
+    questions: () => [{ before: '', reading: '', after: '', answers: ['学校'], meaning: '' }],
+    grade: (boxes) => ({ answer: null, readAs: String(boxes.length) }),
+  });
+  word.join('a', 'Aki');
+  word.join('b', 'Ben');
+  word.start();
+  const [half, whole, better] = [[[[1, 1]]], [[[2, 2]], [[2, 2]]], [[[3, 3]], [[3, 3]]]];
+  word.submit('a', 1, whole, []);
+  word.submit('a', 1, half, []);
+  word.submit('b', 1, whole, []);
+  mock.timers.tick(40_000);
+  word.submit('a', 1, better, []);
+  word.submit('b', 1, half, []);
+  word.finish(1);
+  assert.deepEqual(word.writing!.map(({ boxes }) => boxes), [better, whole]);
+  word.appeal('b', 1);
+  assert.ok(word.view().players.find(({ id }) => id === 'b')!.appealing);
 });
 
 test('ends at the winning score and reports it once', () => {
@@ -307,6 +334,32 @@ test('a quiz that nobody here has taken part in gives way to a new deck', () => 
   game.end();
   game.start();
   assert.equal(choose('諺', 'outsider'), null, 'in an earlier game, not in this one');
+});
+
+test('whoever pressed Start keeps the quiz while they write the first answer', () => {
+  const { game, choose } = startWithDeck();
+  game.end();
+  game.start('a');
+  assert.equal(choose('国字', 'outsider')?.deck, '諺');
+  game.join('b', 'Ben');
+  game.leave('a');
+  assert.equal(choose('対類', 'outsider'), null, 'not once they are gone');
+
+  game.start('b');
+  mock.timers.tick(30_000);
+  mock.timers.tick(GRACE);
+  assert.equal(game.view().phase, 'reveal');
+  assert.equal(choose('諺', 'outsider'), null, 'nor for a whole question without trying');
+});
+
+test('someone who has left cannot end the quiz of the others', () => {
+  const { game, choose } = startWithDeck();
+  game.join('b', 'Ben');
+  game.giveUp('a', 1);
+  game.submit('b', 1, RIGHT, []);
+  game.leave('a');
+  assert.equal(choose('国字', 'a')?.deck, '諺');
+  assert.equal(game.view().phase, 'reveal');
 });
 
 test('choosing the same settings again does not end a quiz', () => {

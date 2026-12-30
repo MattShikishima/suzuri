@@ -9,6 +9,7 @@ import {
   InteractionType,
   MessageFlags,
   PermissionFlagsBits,
+  SnowflakeUtil,
   Status,
 } from 'discord.js';
 import { Bot, findDecks, formatResults, identify } from '../server/discord.ts';
@@ -139,7 +140,8 @@ async function startBot(t: TestContext, quizzes = NO_QUIZZES) {
       return { id: 'm', channel_id: 'c', author: { id: 'app' } };
     });
     actions.InteractionCreate.handle({
-      id: '1',
+      // Holds the time, and Discord only takes follow-ups for a while.
+      id: SnowflakeUtil.generate().toString(),
       application_id: 'app',
       type: typing ? InteractionType.ApplicationCommandAutocomplete : InteractionType.ApplicationCommand,
       token: 'token',
@@ -273,6 +275,24 @@ test('says so if another quiz goes on first', async (t) => {
   goesOn = null;
   const [now] = await send(place, '書き取り 2級');
   assert.match(now!.content, /書き取り 2級, first to 5.*Press 書く to join\.$/);
+});
+
+test('posts the scores of a quiz that /kakitori has just ended after its reply', async (t) => {
+  const summary = { settings: { deck: '国字', points: 3, seconds: 30 }, standings: [], questions: [] };
+  let posted: Promise<void> | undefined;
+  const { bot, client, send } = await startBot(t, {
+    running: () => null,
+    settingsChosen: (channelId) => {
+      posted = bot.postResults(channelId, summary);
+      return null;
+    },
+  });
+  // The bot is not in this channel, and Discord says so before the reply is through.
+  t.mock.method(client.channels, 'fetch', async () => Promise.reject(new Error('Missing Access')));
+  const sent = await send({ context: InteractionContextType.PrivateChannel }, '書き取り 2級');
+  await posted;
+  assert.match(sent[0]!.content, /Press 書く to join/);
+  assert.ok(sent.some(({ content }) => content.includes('final scores')));
 });
 
 test('knows whether it is connected', async (t) => {

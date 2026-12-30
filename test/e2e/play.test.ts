@@ -90,3 +90,20 @@ test('someone outside Discord is told where to go', async (t) => {
   await outside.locator('#result', { hasText: 'Open this from Discord with /kakitori.' }).waitFor();
   assert.ok(await outside.locator('#main').isDisabled());
 });
+
+test('says which deck comes next, and changes to it at once for someone in the quiz', async (t) => {
+  const { open, choose, results } = await startQuiz(t, { discord: true });
+  const aki = await open('Aki');
+  await aki.see('#players', 'Aki');
+  await aki.click('#main');
+  await aki.see('#main', 'Submit');
+  await aki.click('#give-up');
+  await aki.see('#main', 'Next');
+  assert.ok(await aki.quiz.locator('#next').isHidden());
+  assert.equal(choose('国字', 'Ben')?.deck, '試し');
+  await aki.see('#next', 'Next quiz: 国字, first to 2');
+  assert.equal(choose('対類', 'Aki'), null);
+  await aki.see('#prompt', 'Quiz over: 対類');
+  assert.ok(await aki.quiz.locator('#next').isHidden());
+  assert.deepEqual(results.map(({ settings }) => settings.deck), ['試し']);
+});

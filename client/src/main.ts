@@ -35,17 +35,20 @@ let connected = false;
 let problemShown = true;
 /** When the current phase ends, on this computer's clock. */
 let deadline: number | null = null;
-/** When the current phase began, on this computer's clock. */
-let phaseStart = 0;
+/** When the last question ended, on this computer's clock. */
+let questionEnd = -Infinity;
 /** The question whose time is up, though its answer isn't here yet. */
 let closed = 0;
-/** What was last submitted, to tell whether there is anything new when the time runs out. */
-let submitted = '';
+/** When something was sent that the server always answers, until any message comes. */
+let asked: number | null = null;
 /** The server ends a question a few seconds after its time at the latest. Without any news, the connection is dead. */
 const NO_NEWS = 6000;
+/** Next can't be pressed for this long after a question ends. */
+const BEFORE_NEXT = 1000;
 
 const connection = new Connection(
   (message) => {
+    asked = null;
     if (message.type === 'welcome') {
       you = message.you;
       connected = true;
@@ -63,9 +66,7 @@ const connection = new Connection(
       const canWrite = isWriting(game);
       closed = message.number;
       show({ ...game, remaining: 0 });
-      const written = canWrite ? boxes.read() : [];
-      const news = JSON.stringify(written) !== submitted;
-      connection.send({ type: 'last', number: closed, boxes: news ? written : [] });
+      connection.send({ type: 'last', number: closed, boxes: canWrite ? boxes.read() : [] });
       if (canWrite) say('Time is up…');
     } else if (message.type === 'graded' && game?.phase === 'question' && message.number === game.number) {
       boxes.describe(message.readAs, !!message.answer);
@@ -75,6 +76,7 @@ const connection = new Connection(
   },
   (problem) => {
     connected = false;
+    asked = null;
     main.disabled = true;
     say(problem);
     problemShown = true;
@@ -97,7 +99,7 @@ const othersWithAnswer = ({ players }: GameView) => players.filter(({ id, status
 function show(next: GameView): void {
   const previous = game;
   game = next;
-  if (previous?.phase !== next.phase) phaseStart = performance.now();
+  if (previous?.phase === 'question' && next.phase !== 'question') questionEnd = performance.now();
   deadline = next.remaining === null ? null : performance.now() + next.remaining;
   const me = next.players.find((player) => player.id === you);
   const playing = next.phase === 'question' || next.phase === 'reveal';
@@ -106,10 +108,7 @@ function show(next: GameView): void {
   if (newQuestion) closed = 0;
   const canWrite = isWriting(next);
 
-  if (newQuestion) {
-    boxes.reset();
-    submitted = '';
-  }
+  if (newQuestion) boxes.reset();
   // The boxes come back when the quiz is over, with only what the player wrote.
   if (next.phase !== 'question') boxes.guide([]);
   boxes.enabled = canWrite;
@@ -135,7 +134,8 @@ function show(next: GameView): void {
     // Keep "Not quite" on show when only somebody else's status has changed.
     if (me?.status === 'gave up') say('Waiting for the others…');
     else if (canWrite && first && !newQuestion && previous && !othersWithAnswer(previous).length) {
-      say(`${first.name} has it! ${Math.ceil(next.remaining! / 1000)} seconds left.`);
+      const read = boxes.unshownNotes;
+      say(`${first.name} has it! ${Math.ceil(next.remaining! / 1000)} seconds left.${read && ` I read yours as ${read}.`}`);
     }
     else if (newQuestion || problemShown) {
       say(me?.status === 'correct' ? 'Correct! Waiting for the others…' : '', me?.status === 'correct');
@@ -164,6 +164,7 @@ function showPrompt({ phase, prompt, settings }: GameView): void {
   const target = document.createElement('mark');
   target.textContent = prompt.reading;
   byId('prompt').replaceChildren(prompt.before, target, prompt.after);
+  byId('prompt').classList.toggle('long', byId('prompt').textContent!.length > 40);
 }
 
 function showAnswer({ answer }: GameView): void {
@@ -275,7 +276,11 @@ function showMainButton({ phase, players }: GameView, me: PlayerView | undefined
     const ready = present.filter((player) => player.ready && !player.appealing).length;
     main.textContent = present.length > 1 ? `Next (${ready}/${present.length})` : 'Next';
   } else main.textContent = phase === 'over' ? 'Play again' : 'Start';
-  main.disabled = !connected || (phase === 'question' && !isWriting(game!)) || (phase === 'reveal' && !!me?.ready);
+  // An answer sent just too late must not skip past the solution.
+  const wait = phase === 'question' ? 0 : questionEnd + BEFORE_NEXT - performance.now();
+  if (wait > 0) setTimeout(() => game && showMainButton(game, game.players.find(({ id }) => id === you)), wait);
+  main.disabled =
+    !connected || wait > 0 || (phase === 'question' && !isWriting(game!)) || (phase === 'reveal' && !!me?.ready);
 }
 
 /** Draw one kanji whose coordinates run from 0 to `size`. */
@@ -292,6 +297,7 @@ function drawBox(strokes: FlatStroke[], size: number): SVGSVGElement {
 }
 
 function tick(): void {
+  if (connected && asked !== null && performance.now() > asked + NO_NEWS) connection.restart();
   if (deadline === null) {
     clock.textContent = '';
     return;
@@ -319,9 +325,11 @@ function advance(): void {
   if (game.phase === 'question') {
     const written = boxes.read();
     if (!written.length) return say('Write something first.');
-    submitted = JSON.stringify(written);
     connection.send({ type: 'submit', number: game.number, boxes: written });
-  } else if (game.phase === 'reveal') connection.send({ type: 'ready', number: game.number });
+    return;
+  }
+  asked = performance.now();
+  if (game.phase === 'reveal') connection.send({ type: 'ready', number: game.number });
   else connection.send({ type: 'start' });
 }
 
@@ -349,9 +357,7 @@ const pressesMain = (e: KeyboardEvent) => e.key === 'Enter' || e.key === ' ';
 addEventListener('keydown', (e) => {
   if (pressesMain(e)) {
     e.preventDefault();
-    // An answer sent just too late must not skip past the solution.
-    const tooSoon = game?.phase !== 'question' && performance.now() - phaseStart < 1000;
-    if (!e.repeat && !tooSoon) advance();
+    if (!e.repeat) advance();
   }
   if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
     e.preventDefault();

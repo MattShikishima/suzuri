@@ -24,7 +24,7 @@ test('keeps the buttons and the scores in view', async (t) => {
     assert.ok(!(await scrollsSideways()), `${width}x${height}`);
   }
   // Phones, less what Discord shows above and below the quiz.
-  for (const [width, height] of [[390, 700], [360, 560], [844, 340], [740, 300]] as const) {
+  for (const [width, height] of [[390, 700], [360, 560], [844, 340], [740, 300], [667, 320], [568, 320]] as const) {
     await page.setViewportSize({ width, height });
     await page.waitForTimeout(100);
     for (const selector of ['#main', '#give-up', '#result']) assert.ok(await inView(selector), `${selector} at ${width}x${height}`);
@@ -49,7 +49,7 @@ test('makes the boxes smaller for a long sentence', async (t) => {
   const player = await open('Aki');
   await player.click('#main');
   await player.see('#main', 'Submit');
-  for (const [width, height] of [[1540, 690], [1000, 600]] as const) {
+  for (const [width, height] of [[1540, 690], [1000, 600], [390, 750]] as const) {
     await player.page.setViewportSize({ width, height });
     await player.page.waitForFunction(() => document.querySelector('#main')!.getBoundingClientRect().bottom <= innerHeight, null, {
       timeout: 2000,
@@ -82,4 +82,21 @@ test('keeps the row above the drawings on one line, however long the name', asyn
     assert.ok(bottom <= drawings, `${width}x${height}`);
     assert.ok(await player.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}x${height}`);
   }
+});
+
+test('a tap just after the time runs out does not skip the answer', async (t) => {
+  const { open } = await startQuiz(t, { deck, points: 9 });
+  const aki = await open('Aki', { width: 844, height: 340 });
+  await aki.see('#players', 'Aki');
+  await aki.click('#main');
+  await aki.see('#main', 'Submit');
+  await aki.write('石火');
+  const { x, y } = (await aki.quiz.locator('#main').boundingBox())!;
+  await aki.page.mouse.click(x + 50, y + 20);
+  await aki.see('#main', 'Next');
+  await aki.page.mouse.click(x + 50, y + 20);
+  await aki.see('#main:enabled', 'Next');
+  assert.ok(await aki.quiz.locator('#answer').isVisible());
+  await aki.click('#main');
+  await aki.see('#main', 'Submit');
 });

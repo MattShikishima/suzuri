@@ -56,7 +56,18 @@ export class Connection {
 
   /** Come back over a new connection, because this one has gone quiet. */
   restart(): void {
-    this.#socket?.close();
+    const socket = this.#socket;
+    if (!socket) return;
+    // The close event of a dead connection takes a minute to come.
+    this.#socket = null;
+    socket.close();
+    this.#reopen();
+  }
+
+  #reopen(): void {
+    this.#onProblem('Reconnecting…');
+    setTimeout(() => void this.#open(), this.#wait);
+    this.#wait = Math.min(this.#wait * 2, LONGEST_WAIT);
   }
 
   async #open(): Promise<void> {
@@ -73,6 +84,7 @@ export class Connection {
     let refused = false;
     socket.addEventListener('open', () => socket.send(JSON.stringify(hello)));
     socket.addEventListener('message', (event) => {
+      if (this.#socket !== socket) return;
       const message = JSON.parse(String(event.data)) as ToClient;
       if (message.type === 'welcome') {
         this.#session = message.session;
@@ -88,10 +100,7 @@ export class Connection {
       this.#onMessage(message);
     });
     socket.addEventListener('close', () => {
-      if (refused) return;
-      this.#onProblem('Reconnecting…');
-      setTimeout(() => void this.#open(), this.#wait);
-      this.#wait = Math.min(this.#wait * 2, LONGEST_WAIT);
+      if (!refused && this.#socket === socket) this.#reopen();
     });
   }
 }

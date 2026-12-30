@@ -38,7 +38,18 @@ export class Boxes {
     container.addEventListener('pointerdown', (e) => this.#start(e));
     container.addEventListener('pointermove', (e) => this.#move(e));
     container.addEventListener('pointerup', (e) => this.#end(e));
-    container.addEventListener('pointercancel', (e) => this.#end(e));
+    // A finger can choose a box even if only the pen writes. A resting palm makes no click.
+    container.addEventListener('click', (e) => {
+      const box = this.#boxes.find(({ pad }) => pad.canvas === e.target);
+      if (box && SMALL.matches) this.#choose(box);
+    });
+    container.addEventListener('pointercancel', (e) => {
+      const { pointerId, pointerType } = this.#active ?? {};
+      if (e.pointerId !== pointerId) return;
+      this.#end(e);
+      // It was the palm: a pen has come near.
+      if (pointerType === 'touch') this.undo();
+    });
   }
 
   get full(): boolean {
@@ -125,6 +136,11 @@ export class Boxes {
     }
   }
 
+  /** What was read in the boxes that have not changed since, if the screen is too small to say so under them. */
+  get unshownNotes(): string {
+    return SMALL.matches ? this.#boxes.map(({ note }) => [...note.textContent!].at(-1) ?? '').join('') : '';
+  }
+
   #choose(box: Box): void {
     this.#current = box;
     for (const { element } of this.#boxes) element.classList.toggle('current', element === box.element);
@@ -162,7 +178,9 @@ export class Boxes {
     const box = this.#boxes.find(({ pad }) => pad.canvas === e.target);
     // The other buttons are on the side of the pen or mouse.
     if (!box || !this.#enabled || (e.button !== 0 && e.button !== ERASER)) return;
-    if (e.pointerType === 'touch' && e.timeStamp - this.#penSeen < PEN_ONLY) return;
+    if (e.pointerType === 'touch' && e.timeStamp - this.#penSeen < PEN_ONLY) {
+      return;
+    }
     if (this.#active) {
       if (e.pointerType !== 'pen' || this.#active.pointerType !== 'touch') return;
       // The palm often lands first. Take back what it wrote.
