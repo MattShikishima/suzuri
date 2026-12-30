@@ -9,6 +9,8 @@ export interface Settings {
   seconds: number;
 }
 
+/** The longest word that anybody can write. */
+export const MOST_BOXES = 5;
 export const EXTRA_SECONDS = 10;
 /** How often a player can press Hint for one question. */
 export const MOST_HINTS = 2;

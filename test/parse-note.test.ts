@@ -151,6 +151,11 @@ test('rejects a word that a row of boxes or the sentence spoils', () => {
   reject({ Kanji: '繰り返す', SentenceFront: '<u>くりかえす</u>', SentenceBack: '<u>繰り返す</u>' }, 'kana between the kanji');
   reject({ SentenceFront: '<u>しらべ</u>て調査', SentenceBack: '<u>調べ</u>て調査' }, 'the answer is in the sentence');
   reject({ SentenceBack: '辞書で<u>比べましょう</u>。' }, 'the back has another word');
+  const animal = { Kanji: '生き物', Kana: 'いきもの', SentenceFront: '<u>いきもの</u>', SentenceBack: '<u>生</u>き<u>物</u>' };
+  reject(animal, 'kana between the kanji, which are underlined one by one');
+  reject({ SentenceFront: '<u>しらべた</u>。', SentenceBack: '<u>調</u>べた。' }, 'the okurigana are underlined on one side');
+  const come = { Kanji: '来る', Kana: 'くる', SentenceFront: '<u>くる</u>', SentenceBack: '<u>来ない</u>' };
+  reject(come, 'the reading is only known for another form');
 });
 
 test('understands the ways in which notes underline a word', () => {
@@ -189,10 +194,22 @@ test('understands the ways in which notes underline a word', () => {
     'with formatting in between',
   );
   assert.deepEqual(
+    ask({ SentenceFront: 'よく<u style="color: red">しらべて</u>', SentenceBack: 'よく<u>調べて</u>' }),
+    ['よく', 'しら', 'べて', '調'],
+    'with formatting on the underline',
+  );
+  assert.deepEqual(
     ask({ SentenceFront: 'よく<u>しらべる</u>ください', SentenceBack: 'よく<u>調べて</u>ください' }),
     ['よく', 'しら', 'べてください', '調'],
     'in its dictionary form where that is wrong',
   );
+});
+
+test('does not accept another spelling that can be read on the screen', () => {
+  const sunset = { Kanji: '夕日', Kana: 'ゆうひ', SentenceFront: '<u>ゆうひ</u>を見る', SentenceBack: '<u>夕日</u>を見る' };
+  assert.deepEqual(parse(sunset)!.answers, ['夕日', '夕陽']);
+  assert.deepEqual(parse({ ...sunset, Disambiguation: '×夕陽丘' })!.answers, ['夕日']);
+  assert.deepEqual(parse({ ...sunset, SentenceFront: '<u>ゆうひ</u>と夕陽' })!.answers, ['夕日']);
 });
 
 test('hides the answer where the sentence repeats it, and footnotes', () => {

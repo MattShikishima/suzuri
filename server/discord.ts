@@ -119,8 +119,10 @@ function scoresNote(interaction: ChatInputCommandInteraction): string | null {
 /** Write the same thing the same way: 準１, 7～5 and 7-5 are what some keyboards give for 準1 and 7〜5. */
 const plainly = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[〜~ー–]/g, '-');
 
-/** The decks that have every word of the search in their name. */
+/** The deck with this name, or else all that have every word of the search in their name. */
 export function findDecks(decks: readonly string[], search: string): string[] {
+  const exact = decks.filter((name) => plainly(name) === plainly(search).trim());
+  if (exact.length) return exact;
   const words = plainly(search).split(/\s+/);
   return decks.filter((name) => words.every((word) => plainly(name).includes(word)));
 }
@@ -243,7 +245,7 @@ export class Bot {
     } else if (interaction.isChatInputCommand() && interaction.commandName === 'kakitori') {
       // Nobody has to pick one of the suggestions, so this can be any text.
       const search = interaction.options.getString('deck') ?? this.#decks[0]!;
-      const found = this.#decks.includes(search) ? [search] : findDecks(this.#decks, search);
+      const found = findDecks(this.#decks, search);
       if (found.length !== 1) {
         const problem = found.length ? 'More than one deck fits' : 'There is no deck for';
         await interaction.reply({

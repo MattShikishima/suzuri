@@ -1,6 +1,5 @@
-import type { FlatStroke, ToServer } from '../shared/protocol.ts';
+import { MOST_BOXES, type FlatStroke, type ToServer } from '../shared/protocol.ts';
 
-const MOST_BOXES = 5;
 const MOST_STROKES = 100;
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value.length <= 500;

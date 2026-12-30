@@ -205,6 +205,7 @@ test('finds decks by any part of their name, however it is typed', () => {
   assert.deepEqual(findDecks(DECKS, '準１'), ['四字熟語 準1級']);
   assert.deepEqual(findDecks(DECKS, ' 2級　書き取り'), ['書き取り 2級']);
   for (const range of ['10〜8', '10～8', '10~8', '10-8']) assert.deepEqual(findDecks(DECKS, range), ['書き取り 10〜8級']);
+  assert.deepEqual(findDecks([...DECKS, '四字熟語 準2級'], '四字熟語　２級'), ['四字熟語 2級'], 'the whole name, so not 準2級 as well');
   assert.deepEqual(findDecks(DECKS, '英検'), []);
 });
 

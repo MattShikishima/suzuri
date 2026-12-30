@@ -4,6 +4,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { KanjiFile } from '../server/grade.ts';
 import type { Deck, Question } from '../server/questions.ts';
+import { MOST_BOXES } from '../shared/protocol.ts';
 import { parseNote, withIds } from './parse-note.ts';
 
 const requests = process.argv.slice(2);
@@ -47,6 +48,7 @@ for (const request of requests) {
   const unreadable: string[] = [];
   const ungradable: string[] = [];
   const tooSimilar: string[] = [];
+  const tooLong: string[] = [];
   for (const note of notes) {
     const field = (name: string) => note.fields[name]?.value ?? '';
     const parsed = parseNote(field);
@@ -57,6 +59,10 @@ for (const request of requests) {
     const all = withIds(note.noteId, [parsed].flat());
     if (!all.length) {
       tooSimilar.push(field('Shinjitai'));
+      continue;
+    }
+    if (all.every(({ answers }) => [...answers[0]!].length > MOST_BOXES)) {
+      tooLong.push(all[0]!.answers[0]!);
       continue;
     }
     const canDraw = (question: Question) => [...question.answers[0]!].every((character) => kanji[character]);
@@ -78,5 +84,6 @@ for (const request of requests) {
   if (tooSimilar.length) {
     console.log(`  Skipped ${tooSimilar.length} too similar to the 新字体: ${tooSimilar.join('')}`);
   }
+  if (tooLong.length) console.log(`  Skipped ${tooLong.length} with more than ${MOST_BOXES} kanji: ${tooLong.join(' ')}`);
   if (unreadable.length) console.log(`  Skipped ${unreadable.length} not understood:`, unreadable);
 }

@@ -95,13 +95,14 @@ function parseKyujitai(field: Field): Question | [] | null {
 }
 
 /**
- * The text before, inside and after an underline, on one line. If more is underlined,
- * only the first part counts. The middle is missing if nothing is.
+ * The text before, inside and after an underline, on one line. If there are more,
+ * only the first counts. The middle is missing if there is none.
  */
-function underlined(html: string): [before: string, inside: string | undefined, after: string] {
+function underlined(html: string): [before: string, inside: string | undefined, after: string, count: number] {
   const text = plain(
     html
       .replace(/<\/?div\b[^>]*>/g, '<br>')
+      .replace(/<u\s[^>]*>/g, '<u>')
       .replace(/<(?!\/?u>|br\b)[^>]*>/g, '')
       // One word can have several underlines next to each other.
       .replace(/<\/u>(\s*)<u>/g, '$1')
@@ -112,7 +113,7 @@ function underlined(html: string): [before: string, inside: string | undefined, 
     // Footnotes of Wikipedia, such as [1] and [注釈 1].
     .replace(/\[(?:\p{Script=Han}+ )?\d+\]/gu, '')
     .split('\0');
-  return [before!, inside, after.join('')];
+  return [before!, inside, after.join(''), Math.ceil(after.length / 2)];
 }
 
 /** Find the reading of the kanji in a word that has kana only around them. */
@@ -129,8 +130,8 @@ const LONGEST = 100;
 /** While it is too long, leave out sentences at the start or the end, and then parts between commas or line breaks. */
 function shorten(before: string, after: string): [string, string] {
   for (const [first, last, mark] of [
-    [/^[^。！？]*[。！？]+\s*(?=.)/u, /(?<=[。！？])[^。！？]+[。！？]*$/u, ''],
-    [/^[^、\u3000]*[、\u3000]+(?=.)/u, /[、\u3000]+[^、\u3000]*$/u, '…'],
+    [/^[^。！？!?]*[。！？!?]+\s*(?=.)/u, /(?<=[。！？!?])[^。！？!?]+[。！？!?]*$/u, ''],
+    [/^[^、，\u3000]*[、，\u3000]+(?=.)/u, /[、，\u3000]+[^、，\u3000]*$/u, '…'],
   ] as const) {
     while (length(before + after) > LONGEST) {
       const [canStart, canEnd] = [first.test(before), last.test(after)];
@@ -142,12 +143,16 @@ function shorten(before: string, after: string): [string, string] {
   return [before, after];
 }
 
+/** Their kanji are read in another way in other forms, such as 来ない. */
+const IRREGULAR = new Set(['来/く', '得/う', '為/す']);
+
 /** A 書き取り note underlines a word, in kana on the front and in kanji on the back. */
 function parseWriting(field: Field): Question | null {
   const [word, reading] = [plain(field('Kanji')), plain(field('Kana'))];
   const [front, back] = [underlined(field('SentenceFront')), underlined(field('SentenceBack'))];
   const asked = front[1];
-  if (!asked) return null;
+  // With more underlines on the back, only a part of the word would be asked for.
+  if (!asked || back[3] > front[3]) return null;
   const usual = align(word, reading);
 
   // The back has the word as it is used here. If it is in kana there as well, the word itself will do.
@@ -156,6 +161,10 @@ function parseWriting(field: Field): Question | null {
   const found = here ?? usual;
   if (!found) return null;
   const { lead, kanji, gap } = found;
+  // Only the front underlines the okurigana, so they would count as a part of the reading.
+  const extra = here && usual?.kanji === kanji ? gap.slice(usual.gap.length) : '';
+  if (extra && back[2].startsWith(extra)) return null;
+  if (!here && inKanji && IRREGULAR.has(`${kanji}/${gap}`)) return null;
   // Some fronts have the dictionary form, which doesn't fit the sentence. The back does.
   const sides = here ? [[front, gap]] : inKanji ? [[back, kanji]] : [[back, gap], [front, gap]];
   const [side, part] = (sides as [typeof front, string][]).find(([text, part]) => text[1]?.startsWith(lead + part)) ?? [];
@@ -172,16 +181,19 @@ function parseWriting(field: Field): Question | null {
   if (length(kanji) === 1 && (before + after).includes(kanji)) return null;
   [before, after] = [before, after].map((text) => text.replaceAll(kanji, '〇'.repeat(length(kanji)))) as [string, string];
 
-  const note = plain(field('Disambiguation'))
+  const remark = plain(field('Disambiguation'));
+  const note = remark
     .replace(/(?<![^\s・、])[xX☓✕](?=\S)/gu, '×')
     // Terms such as 書換 and 新字体 are not about the answer, even if it has the same kanji.
     .replace(/書換|[新旧正俗略国]字体?|\p{Script=Han}/gu, (part) => (kanji.includes(part) ? '〇' : part));
+  // Another spelling in the sentence would be a gift, and one in the note is either that or ruled out.
+  const others = (SPELLINGS.get(`${kanji}/${gap}`) ?? []).filter((other) => !(before + after + remark).includes(other));
   return {
     before,
     reading: gap,
     after,
     ...(note && { choices: note }),
-    answers: [kanji, ...(SPELLINGS.get(`${kanji}/${gap}`) ?? [])],
+    answers: [kanji, ...others],
     meaning: `${word}（${reading}）\n${plain(field('Meaning')).replace(/\s*\n\s*/g, '\n')}`.trim(),
   };
 }

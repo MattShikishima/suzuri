@@ -1,9 +1,8 @@
-import type { FlatStroke } from '../../shared/protocol.ts';
+import { MOST_BOXES, type FlatStroke } from '../../shared/protocol.ts';
 import { Pad } from './pad.ts';
 
 // Always the same to begin with, so the boxes don't give away the length.
 const STARTING_BOXES = 2;
-const MOST_BOXES = 5;
 
 /** The row of writing boxes. */
 export class Boxes {
