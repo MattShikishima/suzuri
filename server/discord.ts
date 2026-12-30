@@ -11,6 +11,7 @@ import {
   PermissionFlagsBits,
   SlashCommandBuilder,
   Status,
+  type AutocompleteInteraction,
   type ButtonInteraction,
   type ChatInputCommandInteraction,
   type Interaction,
@@ -26,6 +27,8 @@ export const DEFAULTS = { points: 5, seconds: 30 };
 const FOLLOW_UP_LIMIT = 14.5 * 60_000;
 /** Most questions listed in the results, so they fit in one message. */
 const MOST_LISTED = 15;
+/** Discord shows no more than this while someone types. */
+const MOST_CHOICES = 25;
 
 export interface Credentials {
   clientId: string;
@@ -113,6 +116,15 @@ function scoresNote(interaction: ChatInputCommandInteraction): string | null {
   return `${late} Give me "View Channel" and "Send Messages${inThread ? ' in Threads' : ''}" here to always get them.`;
 }
 
+/** Write the same thing the same way: 準１, 7～5 and 7-5 are what some keyboards give for 準1 and 7〜5. */
+const plainly = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[〜~ー–]/g, '-');
+
+/** The decks that have every word of the search in their name. */
+export function findDecks(decks: readonly string[], search: string): string[] {
+  const words = plainly(search).split(/\s+/);
+  return decks.filter((name) => words.every((word) => plainly(name).includes(word)));
+}
+
 const buildCommand = (decks: readonly string[]) =>
   new SlashCommandBuilder()
     .setName('kakitori')
@@ -121,7 +133,9 @@ const buildCommand = (decks: readonly string[]) =>
       option
         .setName('deck')
         .setDescription(`Where the questions come from (normally ${decks[0]})`)
-        .addChoices(decks.map((name) => ({ name, value: name }))),
+        // Fixed choices would be limited to 25, and Discord's app can show old ones for hours.
+        .setAutocomplete(true)
+        .setMaxLength(100),
     )
     .addIntegerOption((option) =>
       option
@@ -218,12 +232,29 @@ export class Bot {
     this.#recent.set(channelId, [interaction, ...this.#recentIn(channelId)].slice(0, 5));
   }
 
+  async #suggest(interaction: AutocompleteInteraction): Promise<void> {
+    const found = findDecks(this.#decks, interaction.options.getFocused());
+    await interaction.respond(found.slice(0, MOST_CHOICES).map((name) => ({ name, value: name })));
+  }
+
   async #handle(interaction: Interaction): Promise<void> {
-    if (interaction.isChatInputCommand() && interaction.commandName === 'kakitori') {
-      const deck = interaction.options.getString('deck') ?? '';
+    if (interaction.isAutocomplete()) {
+      await this.#suggest(interaction);
+    } else if (interaction.isChatInputCommand() && interaction.commandName === 'kakitori') {
+      // Nobody has to pick one of the suggestions, so this can be any text.
+      const search = interaction.options.getString('deck') ?? this.#decks[0]!;
+      const found = this.#decks.includes(search) ? [search] : findDecks(this.#decks, search);
+      if (found.length !== 1) {
+        const problem = found.length ? 'More than one deck fits' : 'There is no deck for';
+        await interaction.reply({
+          content: `${problem} "${search}". Choose one from the list that appears while you type.`,
+          flags: MessageFlags.Ephemeral,
+          allowedMentions: { parse: [] },
+        });
+        return;
+      }
       const settings = {
-        // Discord can still offer a deck that has since been removed.
-        deck: this.#decks.includes(deck) ? deck : this.#decks[0]!,
+        deck: found[0]!,
         points: interaction.options.getInteger('points') ?? DEFAULTS.points,
         seconds: interaction.options.getInteger('seconds') ?? DEFAULTS.seconds,
       };

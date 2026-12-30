@@ -55,9 +55,9 @@ reads handwriting, 2 MB, and is only needed once):
     npm run get-model
     npm run import-anki -- "特殊::漢字 Writing::Level 準1-1::B. 漢字逞筆::1 故事成語・諺"
 
-You can name several decks at once. Each becomes a file in `data/decks`, and a
-choice in `/kakitori` after the next `npm start`. To remove a deck, delete its
-file. Discord allows up to 25.
+You can name several decks at once. Each becomes a file in `data/decks`, and
+`/kakitori` suggests it after the next `npm start`. To remove a deck, delete its
+file.
 
 A deck is shown under the last part of its Anki name. To choose another name, put
 it first:

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import {
+  ApplicationCommandOptionType,
   ApplicationCommandType,
   ChannelType,
   Client,
@@ -10,7 +11,7 @@ import {
   PermissionFlagsBits,
   Status,
 } from 'discord.js';
-import { Bot, formatResults, identify } from '../server/discord.ts';
+import { Bot, findDecks, formatResults, identify } from '../server/discord.ts';
 import type { Question } from '../server/questions.ts';
 
 const credentials = { clientId: 'app', clientSecret: 'secret', token: 'token' };
@@ -101,7 +102,17 @@ interface Internals {
 interface Sent {
   content: string;
   flags?: number;
+  choices?: { name: string; value: string }[];
 }
+
+interface Place {
+  context: InteractionContextType;
+  guild_id?: string;
+  channel?: string;
+  can?: bigint;
+}
+
+const DECKS = ['故事成語・諺', '書き取り 10〜8級', '書き取り 2級', '四字熟語 準1級', '四字熟語 2級'];
 
 /** Start a bot in the server "g", with a channel "c" and a thread "t". */
 async function startBot(t: TestContext) {
@@ -110,15 +121,15 @@ async function startBot(t: TestContext) {
     client = this;
     return '';
   });
-  const bot = new Bot(['諺']);
+  const bot = new Bot(DECKS);
   await bot.start('token');
   const { actions, channels, guilds } = client as unknown as Internals;
   const guild = guilds._add({ id: 'g', unavailable: true });
   channels._add({ id: 'c', type: ChannelType.GuildText }, guild);
   channels._add({ id: 't', type: ChannelType.PublicThread, parent_id: 'c' }, guild);
 
-  /** Send /kakitori, and see which messages come back. */
-  async function kakitori(place: { context: InteractionContextType; guild_id?: string; channel?: string; can?: bigint }) {
+  /** Send /kakitori, or what is typed so far, and see what comes back. */
+  async function send(place: Place, deck?: string, typing = false): Promise<Sent[]> {
     const sent: Sent[] = [];
     t.mock.method(client.rest, 'post', async (_: string, { body }: { body: Sent & { data?: Sent } }) => {
       sent.push(body.data ?? body);
@@ -127,9 +138,17 @@ async function startBot(t: TestContext) {
     actions.InteractionCreate.handle({
       id: '1',
       application_id: 'app',
-      type: InteractionType.ApplicationCommand,
+      type: typing ? InteractionType.ApplicationCommandAutocomplete : InteractionType.ApplicationCommand,
       token: 'token',
-      data: { id: '2', name: 'kakitori', type: ApplicationCommandType.ChatInput },
+      data: {
+        id: '2',
+        name: 'kakitori',
+        type: ApplicationCommandType.ChatInput,
+        options:
+          deck === undefined
+            ? []
+            : [{ name: 'deck', type: ApplicationCommandOptionType.String, value: deck, focused: typing }],
+      },
       context: place.context,
       ...(place.guild_id
         ? { guild_id: place.guild_id, member: { user: { id: 'aki' }, roles: [], permissions: '0' } }
@@ -140,12 +159,18 @@ async function startBot(t: TestContext) {
       authorizing_integration_owners: {},
     });
     await new Promise((resolve) => setTimeout(resolve, 5));
+    return sent;
+  }
+
+  /** Start a quiz, and see which private notes come back. */
+  async function kakitori(place: Place) {
+    const sent = await send(place);
     assert.match(sent[0]!.content, /Press 書く to join/);
     assert.ok(!sent[0]!.flags);
     for (const note of sent.slice(1)) assert.equal(note.flags, MessageFlags.Ephemeral);
     return sent.slice(1).map(({ content }) => content);
   }
-  return { bot, client, kakitori };
+  return { bot, client, send, kakitori };
 }
 
 test('says privately if the scores may not arrive', async (t) => {
@@ -171,6 +196,52 @@ test('says privately if the scores may not arrive', async (t) => {
     assert.equal(notes.length, 1);
     assert.match(notes[0]!, late);
     assert.match(notes[0]!, fix);
+  }
+});
+
+test('finds decks by any part of their name, however it is typed', () => {
+  assert.deepEqual(findDecks(DECKS, ''), DECKS);
+  assert.deepEqual(findDecks(DECKS, '四字'), ['四字熟語 準1級', '四字熟語 2級']);
+  assert.deepEqual(findDecks(DECKS, '準１'), ['四字熟語 準1級']);
+  assert.deepEqual(findDecks(DECKS, ' 2級　書き取り'), ['書き取り 2級']);
+  for (const range of ['10〜8', '10～8', '10~8', '10-8']) assert.deepEqual(findDecks(DECKS, range), ['書き取り 10〜8級']);
+  assert.deepEqual(findDecks(DECKS, '英検'), []);
+});
+
+test('suggests decks while somebody types, up to as many as Discord allows', async (t) => {
+  const { send } = await startBot(t);
+  const place = { context: InteractionContextType.BotDM };
+  const [answer, ...others] = await send(place, '四字', true);
+  for (const key of ['name', 'value'] as const) {
+    assert.deepEqual(answer!.choices!.map((choice) => choice[key]), ['四字熟語 準1級', '四字熟語 2級']);
+  }
+  assert.equal(others.length, 0);
+  DECKS.push(...Array.from({ length: 30 }, (_, i) => `その他 ${i}`));
+  t.after(() => DECKS.splice(-30));
+  assert.equal((await send(place, '', true))[0]!.choices!.length, 25);
+});
+
+test('starts with the deck that was meant, or says privately that it is not clear', async (t) => {
+  const { bot, send } = await startBot(t);
+  const place = { context: InteractionContextType.BotDM };
+  for (const [typed, deck] of [
+    [undefined, '故事成語・諺'],
+    ['四字熟語 2級', '四字熟語 2級'],
+    ['準１', '四字熟語 準1級'],
+  ] as const) {
+    const [answer] = await send(place, typed);
+    assert.match(answer!.content, new RegExp(`${deck}, first to 5`));
+    assert.equal(bot.settings('c').deck, deck);
+  }
+  for (const [typed, problem] of [
+    ['四字', /^More than one deck fits "四字"/],
+    ['英検', /^There is no deck for "英検"/],
+  ] as const) {
+    const [answer, ...others] = await send(place, typed);
+    assert.match(answer!.content, problem);
+    assert.equal(answer!.flags, MessageFlags.Ephemeral);
+    assert.equal(others.length, 0);
+    assert.equal(bot.settings('c').deck, '四字熟語 準1級', 'stays as it was');
   }
 });
 
