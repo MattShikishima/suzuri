@@ -75,7 +75,7 @@ export interface GameView {
   phase: Phase;
   /** Those of the quiz that is being played, or else what was chosen for the next one. */
   settings: Settings;
-  /** What /kakitori has chosen for the quiz after this one, if that is something else. */
+  /** What was chosen for the quiz after this one, if that is something else. */
   next: Settings | null;
   /** Counts up from 1, also from one game to the next, so no two questions share it. */
   number: number;
@@ -132,7 +132,7 @@ export type ToServer =
   | { type: 'guest'; name: string }
   | { type: 'resume'; session: string }
   /** Change what the next quiz is about, for everyone. Only between quizzes. */
-  | { type: 'choose'; settings: Settings }
+  | { type: 'choose'; settings: Partial<Settings> }
   | { type: 'start' }
   /** Start a quiz with the questions that this player missed in the last one. */
   | { type: 'misses' }

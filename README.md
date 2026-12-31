@@ -195,8 +195,9 @@ works for root, and a hostname whose DNS records point to it.
 Later on:
 
 - **New code or questions:** `npm run deploy` again. It waits up to 10 minutes for a
-  running quiz to end; `npm run deploy -- --now` ends it and posts the scores. If the
-  new release doesn't work, the one before comes back.
+  running quiz to end; `npm run deploy -- --now` ends it and posts the scores. Open
+  canvases then lose the list of questions of their last quiz. If the new release
+  doesn't work, the one before comes back.
 - **Go back:** `ssh suzuri /srv/suzuri/current/infra/switch.sh` lists the last 5
   releases. Add the name of one to start it.
 - **Logs:** `ssh suzuri doas journalctl -u suzuri`, with `-f` to follow them. `-u caddy`

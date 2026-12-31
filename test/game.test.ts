@@ -860,6 +860,23 @@ test('shows every question again once the quiz is over, with who solved it and w
   assert.equal(game.review, null);
 });
 
+test('counts a question as missed after a hint or giving up, even if you were away when it ended', () => {
+  for (const attempt of ['hint', 'giveUp'] as const) {
+    game.join('a', 'Aki');
+    game.join('b', 'Ben');
+    game.join('c', 'Chika');
+    game.start();
+    game[attempt]('a', game.number);
+    game.leave('a');
+    game.leave('c');
+    game.submit('b', game.number, RIGHT_LINE, []);
+    game.join('a', 'Aki');
+    game.end();
+    assert.deepEqual(game.review!.map(({ players }) => players), [['a', 'b']], attempt);
+    assert.equal(missedBy('a', game.review!).length, 1, attempt);
+  }
+});
+
 test('asks the misses of the last quiz again, each once, however many points that gives', () => {
   const { mix, play, choose } = startMix([deckOf('大', '一二三四五六七八九'), deckOf('小', '百千')], 2);
   mix.startMisses('a');
@@ -898,8 +915,12 @@ test('asks the misses of the last quiz again, each once, however many points tha
 test('a round of misses also ends when nobody is trying', () => {
   const { mix, play } = startMix([deckOf('大', '一二三四五六七八九')], 1);
   for (const isRight of [false, false, false, false, false, true]) play(isRight);
+  mix.join('b', 'Ben');
   mix.startMisses('a');
-  mock.timers.tick(30_000);
-  mock.timers.tick(REVEAL_ALONE);
+  for (let i = 0; i < IDLE_LIMIT; i++) {
+    assert.equal(mix.view().phase, 'question');
+    mock.timers.tick(30_000);
+    mock.timers.tick(REVEAL);
+  }
   assert.equal(mix.view().phase, 'over');
 });

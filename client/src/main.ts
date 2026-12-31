@@ -22,13 +22,14 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
 }
 
 const main = byId<HTMLButtonElement>('main');
+const misses = byId<HTMLButtonElement>('misses');
 const add = byId<HTMLButtonElement>('add');
 const hint = byId<HTMLButtonElement>('hint');
 const result = byId('result');
 const clock = byId('clock');
 const boxes = new Boxes(byId('boxes'));
-const chooser = new Chooser(byId('settings'), (settings) => connection.send({ type: 'choose', settings }));
-const review = new Review(byId('review'), (number) => connection.send({ type: 'look', number }));
+const chooser = new Chooser(byId('settings'), (settings) => ask({ type: 'choose', settings }));
+const review = new Review(byId('review'), (number) => ask({ type: 'look', number }));
 
 let you = '';
 let game: GameView | null = null;
@@ -91,11 +92,17 @@ const connection = new Connection(
   (problem) => {
     connected = false;
     waitingSince = null;
-    main.disabled = true;
+    main.disabled = misses.disabled = true;
     say(problem);
     problemShown = true;
   },
 );
+
+/** Send something that the server always answers. */
+function ask(message: ToServer): void {
+  waitingSince = performance.now();
+  connection.send(message);
+}
 
 function say(message: string, correct = false): void {
   result.textContent = message;
@@ -123,7 +130,8 @@ function show(next: GameView): void {
   const canWrite = isWriting(next);
 
   if (newQuestion) boxes.reset();
-  if (next.phase === 'question') asked = null;
+  // Nobody tried anything in a quiz without questions, so there is no newer list either.
+  if (next.phase !== 'over' || !next.place) asked = null;
   // The list of an ended quiz can be long.
   if (previous?.phase !== next.phase) scrollTo(0, 0);
   boxes.enabled = canWrite;
@@ -140,14 +148,14 @@ function show(next: GameView): void {
 
   byId('settings').hidden = playing;
   if (!playing) chooser.show(next.settings);
-  const misses = missedBy(you, next.phase === 'over' && asked ? asked : []).length;
-  byId('misses').hidden = !misses;
-  byId('misses').textContent = `Play your misses again (${misses})`;
+  const missed = missedBy(you, asked ?? []).length;
+  misses.hidden = !missed;
+  misses.textContent = `Play your misses again (${missed})`;
 
   showPrompt(next);
   showAnswer(next);
   showWriting(next);
-  review.show(next.phase === 'over' ? asked : null, next.players, you);
+  review.show(asked, next.players, you);
   showPlayers(next);
   showMainButton(next, me);
   tick();
@@ -278,6 +286,8 @@ function showMainButton({ phase, players }: GameView, me: PlayerView | undefined
   // An answer sent just too late must not skip past the solution.
   const wait = phase === 'question' ? 0 : lastEnd + BEFORE_NEXT - performance.now();
   if (wait > 0) setTimeout(() => game && showMainButton(game, game.players.find(({ id }) => id === you)), wait);
+  // Nor may a stroke end up on this one, which appears where the boxes were.
+  misses.disabled = !connected || wait > 0;
   main.disabled =
     !connected || wait > 0 || (phase === 'question' && !isWriting(game!)) || (phase === 'reveal' && !!me?.ready);
 }
@@ -314,9 +324,7 @@ function advance(): void {
     connection.send({ type: 'submit', number: game.number, boxes: written });
     return;
   }
-  waitingSince = performance.now();
-  if (game.phase === 'reveal') connection.send({ type: 'ready', number: game.number });
-  else connection.send({ type: 'start' });
+  ask(game.phase === 'reveal' ? { type: 'ready', number: game.number } : { type: 'start' });
 }
 
 main.addEventListener('click', advance);
@@ -333,7 +341,7 @@ byId('give-up').addEventListener('click', () => {
   if (game) connection.send({ type: 'give up', number: game.number });
 });
 byId('end').addEventListener('click', () => connection.send({ type: 'end' }));
-byId('misses').addEventListener('click', () => connection.send({ type: 'misses' }));
+misses.addEventListener('click', () => ask({ type: 'misses' }));
 
 // Writing doesn't move the keyboard focus here from Discord's own window, so take
 // it. pointerup, because browsers may refuse this for a pen before it lifts.

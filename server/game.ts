@@ -95,8 +95,8 @@ export class Game {
   #deck = '';
   #number = 0;
   #asked: Asked[] = [];
-  /** Whether anyone tried the current question, and how many went untried. */
-  #tried = false;
+  /** Everyone who has tried the current question, and how many in a row nobody tried. */
+  #tried = new Set<string>();
   #idle = 0;
   /** Everyone who has tried a question in this game. */
   #active = new Set<string>();
@@ -173,9 +173,8 @@ export class Game {
   }
 
   /**
-   * `by` has chosen new settings with /kakitori. They end a quiz that `by` is in, or
-   * that only people who have left took part in. Otherwise it goes on, and this
-   * returns its settings.
+   * `by` has chosen new settings. They end a quiz that `by` is in, or that only people
+   * who have left took part in. Otherwise it goes on, and this returns its settings.
    */
   settingsChosen(by: string): Settings | null {
     if (this.playing && !sameSettings(this.#settings, this.#options.settings())) {
@@ -227,7 +226,7 @@ export class Game {
     if (!this.playing) return;
     this.#setTimer(null);
     this.#closing = false;
-    if (this.#phase === 'question' && this.#tried) this.#record();
+    if (this.#phase === 'question' && this.#tried.size) this.#record();
     this.#phase = 'over';
     for (const player of this.#players.values()) player.appealing = false;
     const standings = [...this.#players.values()]
@@ -386,7 +385,7 @@ export class Game {
   }
 
   #try(id: string): void {
-    this.#tried = true;
+    this.#tried.add(id);
     this.#active.add(id);
   }
 
@@ -432,7 +431,7 @@ export class Game {
     this.#deck = deck;
     this.#question = question;
     this.#number++;
-    this.#tried = false;
+    this.#tried.clear();
     this.#writing.clear();
     for (const player of this.#players.values()) {
       player.status = 'writing';
@@ -456,7 +455,7 @@ export class Game {
   #reveal(): void {
     this.#phase = 'reveal';
     this.#closing = false;
-    this.#idle = this.#tried ? 0 : this.#idle + 1;
+    this.#idle = this.#tried.size ? 0 : this.#idle + 1;
     this.#record();
     this.#noHurry = false;
     this.#setTimer(REVEAL);
@@ -483,7 +482,7 @@ export class Game {
       question: this.#question!,
       prompt: this.#prompt(this.#question!),
       // Someone who left may still have tried.
-      players: ids(all.filter(({ id, connected }) => connected || this.#writing.has(id))),
+      players: ids(all.filter(({ id, connected }) => connected || this.#tried.has(id))),
       solvedBy: ids(all.filter(({ status }) => status === 'correct')),
       hinted: ids(all.filter(({ hints }) => hints)),
       writing: [...this.#writing].map(([id, { boxes, ...rest }]) => ({ id, boxes: compact(boxes), ...rest })),

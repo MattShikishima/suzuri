@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import type { KanjiFile } from '../server/grade.ts';
 import type { Deck } from '../server/questions.ts';
 import { startWeb } from '../server/web.ts';
+import { MOST_SECONDS, MOST_TO_WIN } from '../shared/protocol.ts';
 
 const PORT = 5174;
 const dataFolder = new URL('../data/', import.meta.url);
@@ -31,7 +32,7 @@ const toCopy = [...used].filter((kanji) => rare.has(kanji) && strokes[kanji] && 
 const { server } = startWeb({
   site: fileURLToPath(new URL('../dist', import.meta.url)),
   names: ['書き写し'],
-  usual: { deck: '書き写し', points: 100, seconds: 300 },
+  usual: { deck: '書き写し', points: MOST_TO_WIN, seconds: MOST_SECONDS },
   decks: (name) => {
     const questions = toCopy
       .filter((kanji) => !written.has(kanji))

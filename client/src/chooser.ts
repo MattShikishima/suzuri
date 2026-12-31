@@ -16,12 +16,13 @@ export class Chooser {
   readonly #points: HTMLSelectElement;
   readonly #seconds: HTMLSelectElement;
 
-  constructor(container: HTMLElement, onChoose: (settings: Settings) => void) {
+  constructor(container: HTMLElement, onChoose: (settings: Partial<Settings>) => void) {
     const [deck, points, seconds] = container.querySelectorAll('select');
     [this.#deck, this.#points, this.#seconds] = [deck!, points!, seconds!];
-    container.addEventListener('change', () => {
-      onChoose({ deck: deck!.value, points: Number(points!.value), seconds: Number(seconds!.value) });
-    });
+    // Only what has changed, so that it doesn't undo what somebody else has just chosen.
+    this.#deck.addEventListener('change', () => onChoose({ deck: this.#deck.value }));
+    this.#points.addEventListener('change', () => onChoose({ points: Number(this.#points.value) }));
+    this.#seconds.addEventListener('change', () => onChoose({ seconds: Number(this.#seconds.value) }));
   }
 
   /** Decks whose names start with the same word go together. */

@@ -270,12 +270,8 @@ function spread(values: Float32Array, offset: number): [mean: number, deviation:
 
 const nearestToB = new Float32Array(SAMPLES);
 
-/**
- * Average gap between each point and its nearest counterpart, both ways. 0 is a
- * perfect match. Returns Infinity as soon as the result must exceed `limit`.
- */
-export function distance(a: Float32Array, b: Float32Array, limit = Infinity): number {
-  const most = limit * 2 * SAMPLES;
+/** Average gap between each point and its nearest counterpart, both ways. 0 is a perfect match. */
+export function distance(a: Float32Array, b: Float32Array): number {
   nearestToB.fill(Infinity);
   let sum = 0;
   for (let i = 0; i < a.length; i += 4) {
@@ -291,7 +287,6 @@ export function distance(a: Float32Array, b: Float32Array, limit = Infinity): nu
       if (gap < nearestToB[n]!) nearestToB[n] = gap;
     }
     sum += nearest;
-    if (sum > most) return Infinity;
   }
   for (const gap of nearestToB) sum += gap;
   return sum / (2 * SAMPLES);

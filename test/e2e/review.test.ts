@@ -61,11 +61,13 @@ test('shows your misses first when the quiz is over, and asks them again', async
   await aki.see('#review .correct figcaption', 'Ben');
   assert.deepEqual(await aki.quiz.locator('#review [open] figcaption').allTextContents(), ['Answer', 'Aki', 'Ben']);
   await aki.see('#review [open] .read', 'read as 一');
-  // Coming back leaves open what is open.
+  // Coming back leaves open what is open, and gets the drawings for what was opened meanwhile.
   await aki.goOffline();
+  assert.ok(await aki.quiz.locator('#misses').isDisabled());
+  await aki.click('#review details >> nth=1');
   aki.comeBack();
   await aki.see('#result', 'Ben won with 2.');
-  assert.equal(await aki.quiz.locator('#review [open] figure').count(), 3);
+  await aki.quiz.locator('#review [open] figure').nth(5).waitFor();
 
   await aki.see('#misses', 'Play your misses again (2)');
   await aki.click('#misses');

@@ -293,6 +293,8 @@ test('notices a missing stroke', async () => {
   const [感, 謝] = [untidy('感', 2, 2), untidy('謝', 2, 2)];
   assert.deepEqual((await gradeBoxes([感.toSpliced(7, 1), 謝], ['感謝'])).missing, [[7], []]);
   assert.equal((await gradeBoxes([感, 謝.slice(7)], ['感謝'])).missing, undefined);
+  // This looks more like the 旧字体, which has one stroke more.
+  assert.deepEqual(await gradeBoxes([model('漢').slice(0, -1)], ['漢'], { variants }), { answer: '漢', readAs: '漢', missing: [[12]] });
   // Whoever leaves out four or more joins strokes, and it would be hard to say which.
   assert.deepEqual(missing(model('議'), untidy('議', 2, 2).slice(3)), [0, 1, 2]);
   assert.deepEqual(missing(model('議'), untidy('議', 2, 2).slice(4)), []);

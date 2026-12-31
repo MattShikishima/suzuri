@@ -104,21 +104,26 @@ test('says how it is doing', async (t) => {
 const rules = (deck: string) => ({ deck, points: 5, seconds: 60 });
 
 test('passes the settings of a channel on to its quiz', async (t) => {
-  const { port, current, choose } = await startAll(t);
+  const { port, current, choose } = await startAll(t, {
+    identify: async (channel) => ({ id: '1', name: 'Aki', room: channel, channelId: channel }),
+  });
   assert.equal(current('c'), null);
-  const player = await connect(t, port);
-  player.send({ type: 'join', code: 'good', instanceId: 'i' });
+  const [player, elsewhere] = [await connect(t, port), await connect(t, port)];
+  player.send({ type: 'join', code: 'c', instanceId: 'i' });
   await player.wait('welcome');
   assert.equal(choose('c', rules('国字'), 'x'), null);
   await player.wait('game', ({ game }) => game.phase === 'lobby' && game.settings.deck === '国字');
+  elsewhere.send({ type: 'join', code: 'd', instanceId: 'i' });
+  assert.equal((await elsewhere.wait('game')).game.settings.deck, '諺', 'another channel');
   assert.equal(current('c')?.deck, '国字');
   player.send({ type: 'start' });
   await player.wait('game', ({ game }) => game.phase === 'question');
   assert.equal(current('c')?.deck, '国字');
-  assert.equal(current('d'), null);
   player.send({ type: 'give up', number: 1 });
   await player.wait('game', ({ game }) => game.phase === 'reveal');
   assert.equal(choose('d', rules('対類'), '1'), null);
+  await elsewhere.wait('game', ({ game }) => game.settings.deck === '対類');
+  assert.equal(player.received.some((m) => m.type === 'game' && !!m.game.next), false, 'chosen elsewhere');
   assert.equal(choose('c', rules('対類'), 'x')?.deck, '国字');
   await player.wait('game', ({ game }) => game.next?.deck === '対類');
   assert.equal(current('c')?.deck, '国字', 'still the one that is being played');
@@ -136,6 +141,11 @@ test('lets everyone in the canvas choose the next quiz, but only from what there
   aki.send({ type: 'choose', settings: { ...settings, misses: 3 } });
   await ben.wait('game', ({ game }) => game.settings.deck === '国字');
   assert.deepEqual(current('c'), settings);
+  // At the same time, so neither knows yet what the other has chosen.
+  aki.send({ type: 'choose', settings: { deck: '対類' } });
+  ben.send({ type: 'choose', settings: { points: 9 } });
+  await aki.wait('game', ({ game }) => game.settings.deck === '対類' && game.settings.points === 9);
+  aki.send({ type: 'choose', settings });
   aki.send({ type: 'choose', settings: { ...settings, deck: 'なし' } });
   aki.send({ type: 'start' });
   aki.send({ type: 'choose', settings: { ...settings, deck: '対類' } });
@@ -171,6 +181,31 @@ test('shows a quiz that is over to everyone, also to somebody who comes back', a
   });
   again.send({ type: 'misses' });
   await again.wait('game', ({ game }) => game.phase === 'question' && game.settings.misses === 1);
+});
+
+test('does not pile up drawings for somebody who does not take them', async (t) => {
+  const port = await start(t);
+  const player = await connect(t, port);
+  player.send({ type: 'join', code: 'good', instanceId: 'i' });
+  player.send({ type: 'start' });
+  player.send({ type: 'submit', number: 1, boxes: [[Array.from({ length: 9000 }, (_, i) => (i % 97) / 97)]] });
+  await player.wait('graded');
+  player.send({ type: 'end' });
+  await player.wait('review');
+  player.send({ type: 'look', number: 1 });
+  const { length } = JSON.stringify(await player.wait('drawings'));
+  assert.ok(length > 30_000);
+  player.socket.pause();
+  for (let i = 0; i < 2000; i++) player.send({ type: 'look', number: 1 });
+  player.send({ type: 'start' });
+  // Once this is answered, so is everything before it.
+  const other = await connect(t, port);
+  other.send({ type: 'join', code: 'good', instanceId: 'i' });
+  await other.wait('game', ({ game }) => game.phase === 'question');
+  player.socket.resume();
+  await player.wait('game', ({ game }) => game.number === 2);
+  const count = player.received.filter(({ type }) => type === 'drawings').length;
+  assert.ok(count * length < 20_000_000, `${count} drawings of ${length} bytes`);
 });
 
 test('survives paths that are not valid URLs', async (t) => {
@@ -541,9 +576,10 @@ test('refuses malformed settings', () => {
   const good = { deck: '国字', points: 50, seconds: 15 };
   assert.deepEqual(read({ ...good, more: 1 }), { type: 'choose', settings: good });
   for (const bad of [{ deck: 1 }, { deck: undefined }, { points: 0 }, { points: 51 }, { points: 1.5 }, { points: '5' }, { seconds: 14 }, { seconds: 301 }, { seconds: null }]) {
-    assert.equal(read({ ...good, ...bad }), null, JSON.stringify(bad));
+    const { [Object.keys(bad)[0] as keyof typeof good]: _, ...others } = good;
+    assert.deepEqual(read({ ...good, ...bad }), { type: 'choose', settings: others }, JSON.stringify(bad));
   }
-  for (const settings of [null, 'x', undefined, []]) assert.equal(read(settings), null);
+  for (const settings of [null, 'x', undefined]) assert.equal(read(settings), null);
 });
 
 test('refuses malformed requests for the point', () => {

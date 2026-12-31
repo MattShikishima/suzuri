@@ -21,14 +21,17 @@ function isBoxes(value: unknown, fewest = 1): value is FlatStroke[][] {
   return Array.isArray(value) && value.length >= fewest && value.length <= MOST_BOXES && value.every(isBox);
 }
 
-/** The settings that a player chose, without anything else that came with them. */
-function readSettings(value: unknown): Settings | null {
+/** The settings that a player chose, without anything invalid that came with them. */
+function readSettings(value: unknown): Partial<Settings> | null {
   if (typeof value !== 'object' || value === null) return null;
   const { deck, points, seconds } = value as Record<string, unknown>;
   const isBetween = (n: unknown, least: number, most: number): n is number =>
     Number.isInteger(n) && (n as number) >= least && (n as number) <= most;
-  if (!isText(deck) || !isBetween(points, 1, MOST_TO_WIN) || !isBetween(seconds, LEAST_SECONDS, MOST_SECONDS)) return null;
-  return { deck, points, seconds };
+  const settings: Partial<Settings> = {};
+  if (isText(deck)) settings.deck = deck;
+  if (isBetween(points, 1, MOST_TO_WIN)) settings.points = points;
+  if (isBetween(seconds, LEAST_SECONDS, MOST_SECONDS)) settings.seconds = seconds;
+  return settings;
 }
 
 /** Read a message from a player's browser. Returns null for anything malformed. */

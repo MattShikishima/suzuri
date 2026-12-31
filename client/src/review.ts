@@ -22,7 +22,7 @@ export class Review {
   #players: readonly PlayerView[] = [];
   #you = '';
   /** What each question shows once it is opened. */
-  #contents = new Map<number, { question: AskedQuestion; cards: HTMLElement }>();
+  #contents = new Map<number, { question: AskedQuestion; row: HTMLDetailsElement; cards: HTMLElement }>();
 
   constructor(container: HTMLElement, look: (number: number) => void) {
     this.#container = container;
@@ -34,8 +34,11 @@ export class Review {
     this.#container.hidden = !questions;
     this.#players = players;
     this.#you = you;
-    // Leave open what is open when somebody comes or goes.
-    if (questions === this.#shown) return;
+    if (questions === this.#shown) {
+      // Leave open what is open when somebody comes or goes. If it was opened while the connection was down, ask now.
+      for (const [number, { row, cards }] of this.#contents) if (row.open && !cards.childElementCount) this.#look(number);
+      return;
+    }
     this.#shown = questions;
     this.#contents.clear();
     const missed = missedBy(you, questions ?? []);
@@ -96,7 +99,7 @@ export class Review {
     const details = make('p', 'meaning', `${describeAnswers(answers)}\n${meaning}`);
     details.lang = 'ja';
     row.append(summary, cards, details);
-    this.#contents.set(number, { question, cards });
+    this.#contents.set(number, { question, row, cards });
     row.addEventListener('toggle', () => {
       if (row.open && !cards.childElementCount) this.#look(number);
     });

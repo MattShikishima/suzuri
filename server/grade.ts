@@ -134,32 +134,34 @@ export function grade(
   const written = possible.find((a) =>
     a.spellings.every((ways, i) => ways.some((kanji) => read[i]!.accepted.has(kanji))),
   );
-  return {
-    answer: written?.answer ?? null,
-    readAs: read.map(({ looksLike }) => looksLike ?? '？').join(''),
-    ...(written && {
-      missing: read.map(({ accepted, looksLike }, i) => missingStrokes(looksLike!, accepted, boxes[i]!, known)),
-    }),
-  };
+  const readAs = read.map(({ looksLike }) => looksLike ?? '？');
+  if (!written) return { answer: null, readAs: readAs.join('') };
+  const asked = [...written.answer];
+  const missing = read.map(({ accepted }, i) => {
+    const { kanji, strokes } = missingStrokes(asked[i]!, accepted, boxes[i]!, known);
+    if (strokes.length) readAs[i] = kanji;
+    return strokes;
+  });
+  return { answer: written.answer, readAs: readAs.join(''), missing };
 }
 
 /**
- * Which strokes of a kanji seem to be missing. None if the writing is complete as another
- * accepted spelling: 者 has a stroke less than its 旧字体, and may look more like that.
+ * Which strokes seem to be missing, and from which of the accepted spellings: the one that
+ * lacks the fewest, or `asked` if several do. 者 has a stroke less than its 旧字体, and may
+ * look more like that, but then nothing is missing.
  */
 export function missingStrokes(
-  kanji: string,
+  asked: string,
   accepted: ReadonlySet<string>,
   lines: readonly Line[],
   known: Known,
-): number[] {
-  const found = new Map(
-    [...accepted].map((spelling) => {
-      const { strokes, optional } = known.get(spelling)!;
-      return [spelling, missing(strokes, lines).filter((i) => !optional.includes(i))];
-    }),
-  );
-  return [...found.values()].every((strokes) => strokes.length) ? found.get(kanji)! : [];
+): { kanji: string; strokes: number[] } {
+  const found = [...accepted].map((kanji) => {
+    const { strokes, optional } = known.get(kanji)!;
+    return { kanji, strokes: missing(strokes, lines).filter((i) => !optional.includes(i)) };
+  });
+  const isAsked = ({ kanji }: { kanji: string }) => Number(kanji === asked);
+  return found.sort((a, b) => a.strokes.length - b.strokes.length || isAsked(b) - isAsked(a))[0]!;
 }
 
 /** The ways to write each kanji. A repeat of the one before it can also be 々, and the other way round. */

@@ -211,8 +211,8 @@ async function work({ index, count }: { index: number; count: number }): Promise
     if (n++ % count !== index) continue;
     const [reading] = await read([lines]);
     const right = mistake ? [kanji] : [kanji, ...(variants.get(kanji) ?? [])];
-    const { accepted, looksLike } = readKanji(lines, reading!, right, known, mistake);
-    const noted = accepted.size > 0 && missingStrokes(looksLike!, accepted, lines, known).length > 0;
+    const { accepted } = readKanji(lines, reading!, right, known, mistake);
+    const noted = accepted.size > 0 && missingStrokes(kanji, accepted, lines, known).strokes.length > 0;
     const guesses = mistake || isWrong(group) || group === ONE_MISSING ? [] : reading!.closest(50);
     const others = [...readKanji(lines, reading!, guesses, known).accepted].filter((other) => !isVariant(other, kanji));
     results.push({ group, kanji, accepted: accepted.size > 0, others, noted });

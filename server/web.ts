@@ -73,6 +73,8 @@ const PING_EVERY = 30_000;
 const SUBMIT_GAP = 500;
 /** Somebody may have the canvas open on several devices, but not on any number of them. */
 const MOST_LASTS = 3;
+/** In bytes. */
+const MOST_WAITING = 1 << 20;
 
 export function startWeb(options: WebOptions): Web {
   // Only files that exist now can be served, so paths can't lead anywhere else.
@@ -223,12 +225,12 @@ export function startWeb(options: WebOptions): Web {
         } else if (message.type === 'misses') {
           if (!stopping) room.game.startMisses(id);
         } else if (message.type === 'choose') {
+          const settings = { ...room.game.settings, ...message.settings };
           // Not while somebody else has just pressed Start.
-          if (!room.game.playing && options.names.includes(message.settings.deck)) {
-            choose(room.channelId, message.settings, id);
-          }
+          if (!room.game.playing && options.names.includes(settings.deck)) choose(room.channelId, settings, id);
         } else if (message.type === 'look') {
-          const drawings = room.game.drawings(message.number);
+          // Drawings are large, so don't let more and more of them wait to be sent.
+          const drawings = socket.bufferedAmount < MOST_WAITING && room.game.drawings(message.number);
           if (drawings) send(socket, { type: 'drawings', number: message.number, ...drawings });
         } else if (message.type === 'end') room.game.end();
         else if (message.type === 'give up') room.game.giveUp(id, message.number);

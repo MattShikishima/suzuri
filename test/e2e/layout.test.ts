@@ -6,13 +6,16 @@ const choices = '１ いっせん　２ せっか　３ らいめい　４ ふ�
 const meaning = '電光石火（でんこうせっか）\n' + 'いなずまの光や、石を打ったときに出る火。とてもすばやいことのたとえ。'.repeat(8);
 const deck = [{ before: '電光', reading: '◯◯', after: '', choices, answers: ['石火'], meaning }];
 
-test('keeps the buttons and the scores in view', async (t) => {
+// A mix also shows the name of the deck.
+for (const name of ['試し', '四字 mix']) test(`keeps the buttons and the scores in view in ${name}`, async (t) => {
   const { open, problems } = await startQuiz(t, { deck });
   const player = await open('Aki');
   await player.see('#main', 'Start');
   assert.ok(await player.quiz.locator('#choices').isHidden());
+  await player.quiz.locator('#settings select >> nth=0').selectOption(name);
   await player.click('#main');
   await player.see('#choices', 'ヒント');
+  assert.equal(await player.quiz.locator('#source').isVisible(), name !== '試し');
 
   const { page } = player;
   const inView = (selector: string) =>
@@ -31,6 +34,12 @@ test('keeps the buttons and the scores in view', async (t) => {
     assert.ok(!(await scrollsSideways()), `${width}x${height}`);
     const { width: box } = await player.box(0);
     assert.ok(box > 170, `box of ${box} at ${width}x${height}`);
+    const edges = await page.evaluate(() =>
+      ['#source', '#prompt', '#choices', '#boxes']
+        .map((selector) => document.querySelector(selector)!.getBoundingClientRect())
+        .flatMap(({ top, bottom, height }) => (height ? [top, bottom] : [])),
+    );
+    assert.deepEqual(edges, edges.toSorted((a, b) => a - b), `nothing overlaps at ${width}x${height}`);
   }
 
   await page.setViewportSize({ width: 1540, height: 690 });
