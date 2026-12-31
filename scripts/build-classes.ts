@@ -6,7 +6,7 @@
 // kanji's untidy writing looks like to it. That gives the weights for the others.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { toLine, type KanjiFile } from '../server/grade.ts';
-import { loadReader, type ClassesFile } from '../server/reader.ts';
+import { loadReader, type ClassesFile, type Reading } from '../server/reader.ts';
 import { joined, untidy } from '../test/writing.ts';
 
 /** How untidy each picture of a kanji is, and how often the pen stays down between strokes. */
@@ -80,12 +80,18 @@ const all = Object.keys(strokes);
 const examples = all.filter(isKnown).filter((_, i, { length }) => i % Math.ceil(length / EXAMPLES) === 0);
 const added = all.filter((kanji) => !isKnown(kanji));
 
-const looks = [];
-for (const kanji of examples) looks.push(await look(kanji));
+const averages: number[][] = [];
+/** Every fifth, as they take a lot of memory. */
+const readings: Reading[] = [];
+let seen = 0;
+for (const kanji of examples) {
+  const { readings: all, average } = await look(kanji);
+  averages.push(average);
+  readings.push(...all.filter(() => seen++ % 5 === 0));
+}
 // The network's own weights. Its scores follow from the features exactly, so any fit finds them.
-const readings = looks.flatMap((l) => l.readings).filter((_, i) => i % 5 === 0);
 const own = fit(readings.map((r) => r.features), readings.map((r) => examples.map((kanji) => r.score(kanji)!)), 0);
-const toWeights = fit(looks.map((l) => l.average), own.weights.map((w, i) => [...w, own.constants[i]!]), RIDGE);
+const toWeights = fit(averages, own.weights.map((w, i) => [...w, own.constants[i]!]), RIDGE);
 
 const weights: number[] = [];
 for (const kanji of added) weights.push(...apply(toWeights, (await look(kanji)).average));

@@ -213,9 +213,10 @@ sources:
 - `kanji.json` is a simplified copy of [KanjiVG](http://kanjivg.tagaini.net),
   © Ulrich Apel, under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
   The kanji that KanjiVG lacks were put together from its strokes, moved and scaled to
-  follow the layouts of [GlyphWiki](https://glyphwiki.org). `rare-kanji.txt` says how.
-  Neither project has checked them. That file and `classes.json`, which is made from
-  these strokes, are under the same license.
+  follow the layouts of [GlyphWiki](https://glyphwiki.org). A few parts are drawings from
+  GlyphWiki or our own. `rare-kanji.txt` says how. Neither project has checked them.
+  That file is under the same license, and so is `classes.json`, which is made from these
+  strokes and from DaKanji (MIT, © 2021 CaptainDario, see below).
 - `variants.json` is an edited extract of
   [KANJIDIC2](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project), the property
   of the [Electronic Dictionary Research and Development Group](https://www.edrdg.org),
@@ -261,8 +262,9 @@ To rebuild it from the newest source:
 
 This also adds the kanji in `data/rare-kanji.txt`, which KanjiVG lacks. Each line names
 the parts of a kanji, the strokes of other kanji to use for them, and where they go. If
-an import skips questions with no stroke data, add lines for those kanji, look at the
-result, and run `build-kanji`, `build-variants` and `build-classes`, in that order.
+an import skips questions with no stroke data, add lines for those kanji. Then run
+`build-kanji`, `build-variants` and `build-classes`, in that order, and import the deck
+again. The quiz draws its answers from these strokes, so check there that they look right.
 
 ## Variants
 

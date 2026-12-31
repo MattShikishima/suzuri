@@ -129,6 +129,8 @@ test('accepts 々 for a repeated kanji', async () => {
   ];
   assert.deepEqual(await gradeBoxes([抑, 々], ['抑抑']), { answer: '抑抑', readAs: '抑々' });
   assert.equal((await gradeBoxes([抑, 抑], ['抑抑'])).answer, '抑抑');
+  assert.equal((await gradeBoxes([抑, 抑], ['抑々'])).answer, '抑々', 'the other way round');
+  assert.equal((await gradeBoxes([抑, model('揚')], ['抑々'])).answer, null, 'not repeated');
   assert.equal((await gradeBoxes([抑, 々], ['抑揚'])).answer, null, 'not a repeat');
   assert.equal((await gradeBoxes([々, 抑], ['抑抑'])).answer, null, 'nothing before it to repeat');
   assert.equal((await gradeBoxes([model('舞'), 々, model('螺')], ['舞舞螺'])).answer, '舞舞螺');
@@ -279,6 +281,17 @@ test('ignores a stray tap', async () => {
     const [right, bottom] = [Math.max(...xs), Math.max(...ys)];
     const tap: Line = [[right + (right - Math.min(...xs)) * 0.6, bottom + (bottom - Math.min(...ys)) * 0.3]];
     assert.equal((await gradeBoxes([[...lines, tap]], [kanji])).answer, kanji);
+  }
+});
+
+test('accepts dots that were only tapped', async () => {
+  for (const kanji of '鳥鳴雨感演駅') {
+    for (let seed = 1; seed <= 5; seed++) {
+      const lines = untidy(kanji, seed, 3);
+      const isShort = (line: Line) => Math.hypot(line.at(-1)![0] - line[0]![0], line.at(-1)![1] - line[0]![1]) < 15;
+      const tapped = lines.map((line) => (isShort(line) ? [line[0]!] : line));
+      assert.equal((await gradeBoxes([tapped], [kanji])).answer, kanji, `${kanji} ${seed}`);
+    }
   }
 });
 

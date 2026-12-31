@@ -150,3 +150,4 @@ const source =
   'Kanji it lacks were put together from its strokes, following the layouts of GlyphWiki (https://glyphwiki.org).';
 writeFileSync(new URL('kanji.json', dataFolder), JSON.stringify({ source, kanji }));
 console.log(`Wrote ${drawn} kanji from KanjiVG and ${Object.keys(kanji).length - drawn} others.`);
+console.log('Now run build-variants and build-classes.');

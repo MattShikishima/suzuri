@@ -135,13 +135,14 @@ export function grade(
   };
 }
 
-/** The ways to write each kanji. A repeat of the one before it can also be 々. */
+/** The ways to write each kanji. A repeat of the one before it can also be 々, and the other way round. */
 function spellings(answer: string, variants: Variants): string[][] {
-  return [...answer].map((kanji, i, all) => [
-    kanji,
-    ...(variants.get(kanji) ?? []),
-    ...(kanji === all[i - 1] ? ['々'] : []),
-  ]);
+  const ways = (kanji: string) => [kanji, ...(variants.get(kanji) ?? [])];
+  return [...answer].map((kanji, i, all) => {
+    const before = all[i - 1];
+    if (before && kanji === '々') return [kanji, ...ways(before)];
+    return kanji === before ? [...ways(kanji), '々'] : ways(kanji);
+  });
 }
 
 /** Find which of the `expected` kanji a box could be, and what to call it if none. */
@@ -168,8 +169,13 @@ export function readKanji(
   const closest = (kanji: readonly string[]) => kanji.reduce((a, b) => (gap(b) < gap(a) ? b : a));
 
   const written = lines.filter((line) => shape([line]).length).length;
-  /** How many strokes too many were written. Below 0 if there are too few. */
-  const extra = (kanji: string) => written - known.get(kanji)!.strokes.length;
+  /** Dots without any length: short strokes that were only tapped, or taps by accident. */
+  const taps = lines.length - written;
+  /** How many strokes too many were written. Below 0 if there are too few, even with the taps. */
+  const extra = (kanji: string) => {
+    const more = written - known.get(kanji)!.strokes.length;
+    return more < 0 ? Math.min(0, more + taps) : more;
+  };
   const score = (kanji: string) => reading.score(kanji) ?? -Infinity;
   /** The network's score, less what a wrong number of strokes costs. */
   const evidence = (kanji: string) =>

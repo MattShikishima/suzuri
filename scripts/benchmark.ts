@@ -223,16 +223,16 @@ async function main(): Promise<void> {
       .slice(0, 60)
       .join(' ');
   const show = (title: string, wrong: boolean) => {
-    console.log(`\n${title.padEnd(42)} boxes  ${wrong ? 'accepted' : 'refused   other kanji accepted'}`);
+    console.log(`\n${title.padEnd(42)} boxes  ${wrong ? 'accepted' : 'refused   also accepted as another'}`);
     for (const [group, results] of groups) {
       if (isWrong(group) !== wrong) continue;
       const bad = results.filter(({ accepted }) => accepted === wrong);
-      const others = results.reduce((sum, result) => sum + result.others.length, 0);
+      const confused = results.filter(({ others }) => others.length);
       console.log(
         group.padEnd(42),
         String(results.length).padStart(5),
         percent(bad.length, results.length).padStart(9),
-        wrong || group.startsWith(OLD) ? '' : percent(others, results.length).padStart(22),
+        wrong || group.startsWith(OLD) ? '' : percent(confused.length, results.length).padStart(22),
       );
       if (bad.length && group !== MISSING) console.log(`    ${list(bad.map(({ kanji }) => kanji))}`);
     }
