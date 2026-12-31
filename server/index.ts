@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { FlatStroke } from '../shared/protocol.ts';
 import { Bot, DEFAULTS, formatResults, identify } from './discord.ts';
 import { grade, prepare, prepareVariants, toLines, type KanjiFile, type VariantsFile } from './grade.ts';
+import { mixesOf } from './mixes.ts';
 import type { Deck, Question } from './questions.ts';
 import { loadReader, type ClassesFile } from './reader.ts';
 import { startWeb } from './web.ts';
@@ -37,11 +38,13 @@ const decks = deckFiles
   .filter((deck) => deck.questions.length)
   .sort((a, b) => isUsual(b) - isUsual(a) || a.source.localeCompare(b.source, 'ja'));
 if (!decks.length) fail('There are no questions in data/decks. See "Import questions" in README.md.');
-const byName = new Map(decks.map((deck) => [deck.name, deck.questions]));
-const deckNames = [...byName.keys()];
+const mixes = mixesOf(decks);
+/** The usual deck first. Mixes come next, as /kakitori can only list 25 names at once. */
+const names = [decks[0]!.name, ...mixes.keys(), ...decks.slice(1).map((deck) => deck.name)];
+const decksOf = new Map([...mixes, ...decks.map((deck): [string, Deck[]] => [deck.name, [deck]])]);
 /** With --local, the deck to use can follow it. */
-const localDeck = process.argv[3] ?? deckNames[0]!;
-if (local && !byName.has(localDeck)) fail(`There is no deck "${localDeck}". Choose from: ${deckNames.join(', ')}`);
+const usual = { ...DEFAULTS, deck: (local && process.argv[3]) || names[0]! };
+if (!decksOf.has(usual.deck)) fail(`There is no deck "${usual.deck}". Choose from: ${names.join(', ')}`);
 const known = prepare(file);
 const read =
   (await loadReader(
@@ -80,18 +83,19 @@ function saveRefused({ answers, mistake }: Question, boxes: FlatStroke[][]): voi
 
 const bot = local
   ? null
-  : new Bot(deckNames, {
-      running: (channelId) => web.running(channelId),
-      settingsChosen: (channelId, by) => web.settingsChosen(channelId, by),
+  : new Bot(names, {
+      current: (channelId) => web.current(channelId),
+      choose: (channelId, settings, by) => web.choose(channelId, settings, by),
     });
 const web = startWeb({
   site: fileURLToPath(new URL('../dist', import.meta.url)),
-  questions: (deck) => byName.get(deck)!,
+  names,
+  usual,
+  decks: (name) => decksOf.get(name)!,
   read: (boxes) => read(toLines(boxes)),
   grade: (boxes, readings, { answers, mistake }, shown) =>
     grade(toLines(boxes), readings, answers, known, { mistake, variants, shown: toLines(shown) }),
   strokes: (kanji) => file.kanji[kanji] ?? [],
-  settings: (channelId) => bot?.settings(channelId) ?? { ...DEFAULTS, deck: localDeck },
   identify: (code, instanceId) => identify(env, code, instanceId),
   allowGuests: local,
   onGranted: (id, question, boxes) => {

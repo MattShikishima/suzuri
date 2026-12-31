@@ -17,8 +17,11 @@ async function startAll(t: TestContext, options: Partial<WebOptions> = {}) {
   writeFileSync(join(site, 'assets/index-BqXk1a2b.js'), 'script');
   const { server, ...web } = startWeb({
     site,
-    questions: () => [{ before: '', reading: 'アイクチ', after: 'に鍔', answers: ['匕首'], meaning: '意味' }],
-    settings: () => ({ deck: '諺', points: 5, seconds: 60 }),
+    names: ['諺', '国字', '対類'],
+    usual: { deck: '諺', points: 5, seconds: 60 },
+    decks: (name) => [
+      { name, questions: [{ before: '', reading: 'アイクチ', after: 'に鍔', answers: ['匕首'], meaning: '意味' }] },
+    ],
     read: async () => [],
     grade: () => ({ answer: null, readAs: '？' }),
     strokes: () => [],
@@ -98,28 +101,76 @@ test('says how it is doing', async (t) => {
   assert.deepEqual(await health(), [200, { version: 'v1', games: 0, bot: null }]);
 });
 
+const rules = (deck: string) => ({ deck, points: 5, seconds: 60 });
+
 test('passes the settings of a channel on to its quiz', async (t) => {
-  let deck = '諺';
-  const { port, running, settingsChosen } = await startAll(t, { settings: () => ({ deck, points: 5, seconds: 60 }) });
+  const { port, current, choose } = await startAll(t);
+  assert.equal(current('c'), null);
   const player = await connect(t, port);
   player.send({ type: 'join', code: 'good', instanceId: 'i' });
   await player.wait('welcome');
-  deck = '国字';
-  assert.equal(settingsChosen('c', 'x'), null);
+  assert.equal(choose('c', rules('国字'), 'x'), null);
   await player.wait('game', ({ game }) => game.phase === 'lobby' && game.settings.deck === '国字');
-  assert.equal(running('c'), null);
+  assert.equal(current('c')?.deck, '国字');
   player.send({ type: 'start' });
   await player.wait('game', ({ game }) => game.phase === 'question');
-  assert.equal(running('c')?.deck, '国字');
-  assert.equal(running('d'), null);
+  assert.equal(current('c')?.deck, '国字');
+  assert.equal(current('d'), null);
   player.send({ type: 'give up', number: 1 });
   await player.wait('game', ({ game }) => game.phase === 'reveal');
-  deck = '対類';
-  assert.equal(settingsChosen('d', '1'), null);
-  assert.equal(settingsChosen('c', 'x')?.deck, '国字');
+  assert.equal(choose('d', rules('対類'), '1'), null);
+  assert.equal(choose('c', rules('対類'), 'x')?.deck, '国字');
   await player.wait('game', ({ game }) => game.next?.deck === '対類');
-  assert.equal(settingsChosen('c', '1'), null);
+  assert.equal(current('c')?.deck, '国字', 'still the one that is being played');
+  assert.equal(choose('c', rules('対類'), '1'), null);
   await player.wait('game', ({ game }) => game.phase === 'over' && game.settings.deck === '対類');
+});
+
+test('lets everyone in the canvas choose the next quiz, but only from what there is', async (t) => {
+  const { port, current } = await startAll(t, { identify: async (id) => ({ id, name: id, room: 'r', channelId: 'c' }) });
+  const [aki, ben] = [await connect(t, port), await connect(t, port)];
+  for (const [player, code] of [[aki, 'aki'], [ben, 'ben']] as const) player.send({ type: 'join', code, instanceId: 'i' });
+  assert.deepEqual((await aki.wait('welcome')).decks, ['諺', '国字', '対類']);
+  await ben.wait('welcome');
+  const settings = { deck: '国字', points: 7, seconds: 45 };
+  aki.send({ type: 'choose', settings: { ...settings, misses: 3 } });
+  await ben.wait('game', ({ game }) => game.settings.deck === '国字');
+  assert.deepEqual(current('c'), settings);
+  aki.send({ type: 'choose', settings: { ...settings, deck: 'なし' } });
+  aki.send({ type: 'start' });
+  aki.send({ type: 'choose', settings: { ...settings, deck: '対類' } });
+  aki.send({ type: 'give up', number: 1 });
+  const { game } = await aki.wait('game', ({ game }) => game.players.some(({ status }) => status === 'gave up'));
+  assert.deepEqual([game.phase, game.settings, game.next], ['question', settings, null]);
+});
+
+test('shows a quiz that is over to everyone, also to somebody who comes back', async (t) => {
+  const port = await start(t, { strokes: () => [[0, 0, 9, 9]] });
+  const player = await connect(t, port);
+  player.send({ type: 'join', code: 'good', instanceId: 'i' });
+  const { session } = await player.wait('welcome');
+  player.send({ type: 'start' });
+  player.send({ type: 'submit', number: 1, boxes: [[[0, 0, 1, 1]]] });
+  await player.wait('graded');
+  player.send({ type: 'look', number: 1 });
+  player.send({ type: 'end' });
+  const { questions } = await player.wait('review');
+  assert.deepEqual(questions.map(({ number, answers, solvedBy }) => [number, answers, solvedBy]), [[1, ['匕首'], []]]);
+  assert.ok(!player.received.some(({ type }) => type === 'drawings'), 'not before it is over');
+
+  player.socket.terminate();
+  const again = await connect(t, port);
+  again.send({ type: 'resume', session });
+  assert.deepEqual((await again.wait('review')).questions, questions);
+  for (const number of [2, 1]) again.send({ type: 'look', number });
+  const { type, ...drawings } = await again.wait('drawings');
+  assert.deepEqual(drawings, {
+    number: 1,
+    models: [...'匕首'].map((kanji) => ({ kanji, strokes: [[0, 0, 9, 9]] })),
+    writing: [{ id: '1', boxes: [[[0, 0, 1, 1]]], readAs: '？' }],
+  });
+  again.send({ type: 'misses' });
+  await again.wait('game', ({ game }) => game.phase === 'question' && game.settings.misses === 1);
 });
 
 test('survives paths that are not valid URLs', async (t) => {
@@ -152,9 +203,9 @@ test('keeps going when a message causes an error', { timeout: 10_000 }, async (t
   const logged = t.mock.method(console, 'error', () => {});
   let broken = true;
   const port = await start(t, {
-    questions: () => {
+    decks: (name) => {
       if (broken) throw new Error('no such deck');
-      return [{ before: '', reading: 'アイクチ', after: '', answers: ['匕首'], meaning: '' }];
+      return [{ name, questions: [{ before: '', reading: 'アイクチ', after: '', answers: ['匕首'], meaning: '' }] }];
     },
   });
   const player = await connect(t, port);
@@ -238,7 +289,7 @@ test('counts an answer that is followed at once by giving up', async (t) => {
 test('waits for unsent writing from everyone once the time is up', { timeout: 10_000 }, async (t) => {
   let ids = 0;
   const port = await start(t, {
-    settings: () => ({ deck: '諺', points: 5, seconds: -9.95 }),
+    usual: { deck: '諺', points: 5, seconds: -9.95 },
     identify: async () => ({ id: String(++ids), name: `Player ${ids}`, room: 'r', channelId: 'c' }),
     grade: (boxes) => ({ answer: boxes[0]![0]![0] === 1 ? '匕首' : null, readAs: '匕' }),
   });
@@ -274,7 +325,7 @@ test('waits for unsent writing from everyone once the time is up', { timeout: 10
 async function startClosing(t: TestContext, devices: number) {
   const graded: number[] = [];
   const port = await start(t, {
-    settings: () => ({ deck: '諺', points: 5, seconds: -9.95 }),
+    usual: { deck: '諺', points: 5, seconds: -9.95 },
     grade: (boxes) => {
       graded.push(boxes[0]![0]![0]!);
       return { answer: null, readAs: '？' };
@@ -323,9 +374,8 @@ test('does not grade the same writing again when the time is up', { timeout: 10_
 });
 
 test('names the quiz that is being played, not one that everyone has left', async (t) => {
-  let [deck, room] = ['諺', 'r'];
-  const { port, running } = await startAll(t, {
-    settings: () => ({ deck, points: 5, seconds: 60 }),
+  let room = 'r';
+  const { port, current, choose } = await startAll(t, {
     identify: async () => ({ id: '1', name: 'Aki', room, channelId: 'c' }),
   });
   const play = async () => {
@@ -339,10 +389,11 @@ test('names the quiz that is being played, not one that everyone has left', asyn
   const old = await play();
   old.socket.terminate();
   await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.equal(running('c')?.deck, '諺', 'somebody may come back');
-  [deck, room] = ['国字', 's'];
+  assert.equal(current('c')?.deck, '諺', 'somebody may come back');
+  choose('c', rules('国字'), 'x');
+  room = 's';
   await play();
-  assert.equal(running('c')?.deck, '国字');
+  assert.equal(current('c')?.deck, '国字');
 });
 
 test('lets a player go on after the network fails', async (t) => {
@@ -483,6 +534,16 @@ test('stops even if the scores cannot be posted', { timeout: 10_000 }, async (t)
     await Promise.all([stop(50), once(player.socket, 'close')]);
   }
   assert.equal(logged.mock.callCount(), 2);
+});
+
+test('refuses malformed settings', () => {
+  const read = (settings: unknown) => readMessage(JSON.stringify({ type: 'choose', settings }));
+  const good = { deck: '国字', points: 50, seconds: 15 };
+  assert.deepEqual(read({ ...good, more: 1 }), { type: 'choose', settings: good });
+  for (const bad of [{ deck: 1 }, { deck: undefined }, { points: 0 }, { points: 51 }, { points: 1.5 }, { points: '5' }, { seconds: 14 }, { seconds: 301 }, { seconds: null }]) {
+    assert.equal(read({ ...good, ...bad }), null, JSON.stringify(bad));
+  }
+  for (const settings of [null, 'x', undefined, []]) assert.equal(read(settings), null);
 });
 
 test('refuses malformed requests for the point', () => {

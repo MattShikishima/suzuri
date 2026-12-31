@@ -39,7 +39,7 @@ test('keeps the buttons and the scores in view', async (t) => {
   await player.see('#result', 'Not quite');
   await player.click('#give-up');
   await player.see('#meaning', 'すばやい');
-  for (const selector of ['#players', '#main', '#writing button']) assert.ok(await inView(selector), selector);
+  for (const selector of ['#players', '#main', '#writing figure > button']) assert.ok(await inView(selector), selector);
   assert.deepEqual(problems, []);
 });
 
@@ -70,7 +70,7 @@ test('keeps the row above the drawings on one line, however long the name', asyn
   await player.see('#result', 'Not quite');
   await player.click('#give-up');
   await aki.click('#give-up');
-  await player.click('#writing button:visible');
+  await player.click('#writing figure > button:visible');
   const note = player.quiz.locator('#writing span');
   await note.waitFor();
   for (const [width, height] of [[1540, 690], [390, 800]] as const) {

@@ -103,7 +103,8 @@ test('says which deck comes next, and changes to it at once for someone in the q
   assert.equal(choose('国字', 'Ben')?.deck, '試し');
   await aki.see('#next', 'Next quiz: 国字, first to 2');
   assert.equal(choose('対類', 'Aki'), null);
-  await aki.see('#prompt', 'Quiz over: 対類');
+  await aki.see('#prompt', 'Quiz over');
+  await aki.quiz.locator('#settings option:checked', { hasText: '対類' }).waitFor({ state: 'attached' });
   assert.ok(await aki.quiz.locator('#next').isHidden());
   assert.deepEqual(results.map(({ settings }) => settings.deck), ['試し']);
 });

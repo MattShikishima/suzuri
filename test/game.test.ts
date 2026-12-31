@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
-import type { FlatStroke, Writing } from '../shared/protocol.ts';
+import { type FlatStroke, missedBy, type Settings, type Writing } from '../shared/protocol.ts';
 import {
   AFTER_FIRST,
   EMPTY_LIMIT,
@@ -12,6 +12,7 @@ import {
   REVEAL_ALONE,
   type Summary,
 } from '../server/game.ts';
+import type { Deck } from '../server/questions.ts';
 
 const RIGHT = [[[1]]];
 const WRONG = [[[0]]];
@@ -20,7 +21,7 @@ const RIGHT_LINE = [[[1, 0, 1, 1]]];
 const REFUSED = [[[0, 0, 0.001, 0.001, 1, 1]], [[0, 1, 1, 0]]];
 const settings = { deck: '諺', points: 2, seconds: 30 };
 /** A game that tells nobody anything. */
-const QUIET: Omit<GameOptions, 'questions'> = {
+const QUIET: Omit<GameOptions, 'decks'> = {
   settings: () => settings,
   grade: () => ({ answer: null, readAs: '' }),
   strokes: () => [],
@@ -31,6 +32,8 @@ const QUIET: Omit<GameOptions, 'questions'> = {
   onOver: () => {},
   onEmpty: () => {},
 };
+/** A quiz with a single deck. */
+const ask = (...questions: Deck['questions']) => () => [{ name: '諺', questions }];
 let summaries: Summary[];
 let revealed: Writing[][];
 let granted: { id: string; answers: string[]; boxes: FlatStroke[][] }[];
@@ -47,7 +50,7 @@ beforeEach(() => {
   emptied = 0;
   game = new Game({
     ...QUIET,
-    questions: () => [{ before: '', reading: 'アイクチ', after: 'に鍔', answers: ['匕首', '合口'], meaning: '意味' }],
+    decks: ask({ before: '', reading: 'アイクチ', after: 'に鍔', answers: ['匕首', '合口'], meaning: '意味' }),
     grade: (boxes) => ({ answer: boxes[0]![0]![0] === 1 ? '匕首' : null, readAs: '匕育' }),
     strokes: () => [[0, 0, 1, 1]],
     // As if every page answered at once that there is nothing more.
@@ -91,7 +94,7 @@ test('gives 10 more seconds for each kanji after the first', () => {
   ] as const) {
     const timed = new Game({
       ...QUIET,
-      questions: () => [{ before: '', reading: '', after: '', answers: [...answers], meaning: '' }],
+      decks: ask({ before: '', reading: '', after: '', answers: [...answers], meaning: '' }),
     });
     timed.join('a', 'Aki');
     timed.start();
@@ -159,7 +162,7 @@ function startSlow() {
   const closed: number[] = [];
   const slow = new Game({
     ...QUIET,
-    questions: () => [{ before: '', reading: '', after: '', answers: ['一'], meaning: '' }],
+    decks: ask({ before: '', reading: '', after: '', answers: ['一'], meaning: '' }),
     grade: (boxes) => ({ answer: boxes[0]![0]![0] === 1 ? '一' : null, readAs: '二' }),
     strokes: () => [[0, 0, 1, 1]],
     onTimeUp: (number) => closed.push(number),
@@ -239,7 +242,7 @@ test('lets someone alone take their time over the answer, until somebody comes',
 test('keeps a whole refused answer when the time runs out while the player writes it again', () => {
   const word = new Game({
     ...QUIET,
-    questions: () => [{ before: '', reading: '', after: '', answers: ['学校'], meaning: '' }],
+    decks: ask({ before: '', reading: '', after: '', answers: ['学校'], meaning: '' }),
     grade: (boxes) => ({ answer: null, readAs: String(boxes.length) }),
   });
   word.join('a', 'Aki');
@@ -281,7 +284,9 @@ function startWithDeck() {
   const game = new Game({
     ...QUIET,
     // Two questions each, so some of the first deck are left over.
-    questions: (name) => [1, 2].map(() => ({ before: '', reading: name, after: '', answers: ['一'], meaning: '' })),
+    decks: (name) => [
+      { name, questions: [1, 2].map(() => ({ before: '', reading: name, after: '', answers: ['一'], meaning: '' })) },
+    ],
     settings: () => ({ ...settings, deck }),
     grade: () => ({ answer: '一', readAs: '一' }),
     onOver: (summary) => summaries.push(summary),
@@ -373,17 +378,17 @@ test('picks one way to ask at random, and shows its choices', (t) => {
     ({ before, reading: '◯◯', after: '', choices, answers: [answer], meaning: '' });
   const yoji = new Game({
     ...QUIET,
-    questions: () => [[half('一', '前', 'まえ'), half('二', '後', 'あと')]],
+    decks: ask([half('一', '前', 'まえ'), half('二', '後', 'あと')]),
   });
   yoji.join('a', 'Aki');
   let roll = 0;
   t.mock.method(Math, 'random', () => roll);
   yoji.start();
-  assert.deepEqual(yoji.view().prompt, { before: '一', reading: '◯◯', after: '', choices: 'まえ' });
+  assert.deepEqual(yoji.view().prompt, { before: '一', reading: '◯◯', after: '', choices: 'まえ', deck: undefined });
   yoji.end();
   roll = 0.99;
   yoji.start();
-  assert.deepEqual(yoji.view().prompt, { before: '二', reading: '◯◯', after: '', choices: 'あと' });
+  assert.deepEqual(yoji.view().prompt, { before: '二', reading: '◯◯', after: '', choices: 'あと', deck: undefined });
 });
 
 test('ends when nobody is trying', () => {
@@ -527,7 +532,7 @@ test('only lets a player ask who is there and was refused', () => {
 test('only lets a player ask whose last answer has as many boxes as an answer has kanji', () => {
   const lengths = new Game({
     ...QUIET,
-    questions: () => [{ before: '', reading: 'ふんどし', after: '', answers: ['褌', '犢鼻褌'], meaning: '' }],
+    decks: ask({ before: '', reading: 'ふんどし', after: '', answers: ['褌', '犢鼻褌'], meaning: '' }),
     settings: () => ({ ...settings, points: 5 }),
   });
   lengths.join('a', 'Aki');
@@ -655,7 +660,7 @@ test('can be won with a granted point', () => {
 function startDigits(grade: GameOptions['grade'] = () => ({ answer: null, readAs: '' })): Game {
   const digits = new Game({
     ...QUIET,
-    questions: () => [{ before: '', reading: '', after: '', answers: ['123457', '9'], meaning: '' }],
+    decks: ask({ before: '', reading: '', after: '', answers: ['123457', '9'], meaning: '' }),
     grade,
     strokes: (digit) => Array.from({ length: Number(digit) }, (_, i) => [i, i, i, i]),
   });
@@ -759,4 +764,142 @@ test('reports who had a hint, also when the point is granted later', () => {
   game.end();
   const questions = summaries[0]!.questions.map(({ solvedBy, hinted }) => ({ solvedBy, hinted }));
   assert.deepEqual(questions, [{ solvedBy: ['a'], hinted: ['a'] }, { solvedBy: ['a'], hinted: ['b'] }]);
+});
+
+/** A deck whose questions all have different answers. */
+const deckOf = (name: string, answers: string) => ({
+  name,
+  questions: [...answers].map((answer) => ({ before: name, reading: 'よみ', after: '', answers: [answer], meaning: `${answer}の意味` })),
+});
+
+/** A quiz with these decks as a mix, where writing [[[1, …]]] is right. */
+function startMix(decks: ReturnType<typeof deckOf>[], points = 3) {
+  let chosen: Settings = { deck: 'ミックス', points, seconds: 30 };
+  const mix = new Game({
+    ...QUIET,
+    decks: () => decks,
+    settings: () => chosen,
+    grade: (boxes, _, { answers }) => ({ answer: boxes[0]![0]![0] === 1 ? answers[0]! : null, readAs: '二' }),
+    strokes: () => [[0, 0, 1, 1]],
+    onTimeUp: (number) => mix.finish(number),
+    onOver: (summary) => summaries.push(summary),
+  });
+  mix.join('a', 'Aki');
+  mix.start();
+  /** Have Aki answer the open question, and go on. */
+  const play = (isRight: boolean) => {
+    const { number } = mix.view();
+    mix.submit('a', number, isRight ? RIGHT_LINE : [[[0, 0, 1, 1]]], []);
+    mix.giveUp('a', number);
+    mix.ready('a', number);
+  };
+  const choose = (settings: Settings) => (chosen = settings);
+  return { mix, play, choose };
+}
+
+test('asks from each deck of a mix equally often, and says which it is', () => {
+  const { mix, play } = startMix([deckOf('大', '一二三四五六七八九'), deckOf('小', '百千')], 12);
+  const asked: string[] = [];
+  while (mix.view().phase !== 'over') {
+    const { prompt } = mix.view();
+    assert.equal(prompt!.deck, prompt!.before);
+    asked.push(prompt!.before);
+    play(true);
+  }
+  assert.equal(asked.length, 12);
+  for (let i = 0; i < 12; i += 2) assert.deepEqual([asked[i], asked[i + 1]].sort(), ['大', '小']);
+  // The small deck starts over once all of it was asked, but no sooner.
+  const small = mix.review!.filter(({ prompt }) => prompt.deck === '小').map(({ answers }) => answers[0]);
+  for (let i = 0; i < 6; i += 2) assert.deepEqual([small[i], small[i + 1]].sort(), ['千', '百']);
+});
+
+test('goes on through a deck where the last quiz with it stopped', () => {
+  const { mix, play } = startMix([deckOf('ミックス', '一二三四')], 2);
+  assert.equal(mix.view().prompt!.deck, undefined, 'not a mix');
+  const asked = new Set<string>();
+  for (let quiz = 0; quiz < 2; quiz++) {
+    play(true);
+    play(true);
+    for (const { answers } of mix.review!) asked.add(answers[0]!);
+    mix.start();
+  }
+  assert.equal(asked.size, 4);
+});
+
+test('shows every question again once the quiz is over, with who solved it and what they wrote', () => {
+  game.start();
+  assert.equal(game.review, null);
+  game.hint('b', 1);
+  game.submit('a', 1, RIGHT_LINE, []);
+  game.submit('b', 1, REFUSED, []);
+  game.giveUp('b', 1);
+  assert.equal(game.review, null);
+  assert.equal(game.drawings(1), null);
+  mock.timers.tick(REVEAL);
+  game.join('c', 'Chika');
+  game.submit('a', 2, RIGHT_LINE, []);
+  game.leave('b');
+  game.end();
+  const prompt = { before: '', reading: 'アイクチ', after: 'に鍔', choices: undefined, deck: undefined };
+  const word = { prompt, answers: ['匕首', '合口'], meaning: '意味' };
+  assert.deepEqual(game.review, [
+    { number: 1, ...word, players: ['a', 'b'], solvedBy: ['a'], hinted: ['b'] },
+    { number: 2, ...word, players: ['a', 'c'], solvedBy: ['a'], hinted: [] },
+  ]);
+  const missed = (id: string) => missedBy(id, game.review!).map(({ number }) => number);
+  assert.deepEqual([missed('a'), missed('b')], [[], [1]]);
+  assert.deepEqual(missed('c'), [2], 'not the one before they came');
+  const { models, writing } = game.drawings(1)!;
+  assert.deepEqual(models.map(({ kanji }) => kanji), ['匕', '首']);
+  assert.deepEqual(writing, [
+    { id: 'a', boxes: RIGHT_LINE, readAs: '匕育' },
+    { id: 'b', boxes: [[[0, 0, 1, 1]], [[0, 1, 1, 0]]], readAs: '匕育' },
+  ]);
+  assert.equal(game.drawings(3), null);
+  game.start();
+  assert.equal(game.review, null);
+});
+
+test('asks the misses of the last quiz again, each once, however many points that gives', () => {
+  const { mix, play, choose } = startMix([deckOf('大', '一二三四五六七八九'), deckOf('小', '百千')], 2);
+  mix.startMisses('a');
+  assert.equal(mix.view().number, 1, 'not in the middle of a quiz');
+  for (const isRight of [false, true, false, false, false, true]) play(isRight);
+  const missed = missedBy('a', mix.review!).map(({ answers }) => answers[0]);
+  assert.equal(missed.length, 4);
+  mix.join('b', 'Ben');
+  mix.startMisses('b');
+  assert.equal(mix.view().phase, 'over', 'Ben has missed nothing');
+  // Another deck for later doesn't change which questions these are.
+  choose({ deck: '国字', points: 1, seconds: 60 });
+  mix.leave('b');
+  mix.startMisses('a');
+  const { settings, prompt, next, remaining } = mix.view();
+  assert.deepEqual(settings, { deck: 'ミックス', points: 1, seconds: 60, misses: 4 });
+  assert.equal(prompt!.deck, prompt!.before);
+  assert.equal(next!.deck, '国字');
+  assert.equal(remaining, 60_000);
+  for (let place = 1; place <= 4; place++) {
+    assert.deepEqual([mix.view().phase, mix.view().place], ['question', place]);
+    play(place !== 2);
+  }
+  assert.equal(mix.view().phase, 'over');
+  assert.deepEqual(mix.review!.map(({ answers }) => answers[0]).sort(), missed.sort());
+  assert.deepEqual(summaries.at(-1)!.standings, [{ id: 'a', name: 'Aki', score: 3 }]);
+  mix.startMisses('a');
+  assert.equal(mix.view().settings.misses, 1, 'and the misses of those');
+  play(true);
+  mix.startMisses('a');
+  assert.equal(mix.view().phase, 'over');
+  mix.start();
+  assert.deepEqual(mix.view().settings, { deck: '国字', points: 1, seconds: 60 });
+});
+
+test('a round of misses also ends when nobody is trying', () => {
+  const { mix, play } = startMix([deckOf('大', '一二三四五六七八九')], 1);
+  for (const isRight of [false, false, false, false, false, true]) play(isRight);
+  mix.startMisses('a');
+  mock.timers.tick(30_000);
+  mock.timers.tick(REVEAL_ALONE);
+  assert.equal(mix.view().phase, 'over');
 });

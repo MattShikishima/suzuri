@@ -15,6 +15,7 @@ import {
 import { Bot, findDecks, formatResults, identify } from '../server/discord.ts';
 import type { Question } from '../server/questions.ts';
 import type { Quizzes } from '../server/web.ts';
+import type { Settings } from '../shared/protocol.ts';
 
 const credentials = { clientId: 'app', clientSecret: 'secret', token: 'token' };
 
@@ -77,11 +78,13 @@ test('formats results, with shared places and a length limit', () => {
       '【アイクチ】に鍔 → **匕首** –',
     ].join('\n'),
   );
+  assert.match(formatResults({ settings: { ...settings, misses: 1 }, standings, questions }), /\(国字, 1 missed question again\)/);
+  assert.match(formatResults({ settings: { ...settings, misses: 7 }, standings, questions }), /\(国字, 7 missed questions again\)/);
   const long = Array(40).fill({ question: { ...question, after: '長'.repeat(200) }, solvedBy: ['1'], hinted: ['1'] });
   assert.ok(formatResults({ settings, standings, questions: long }).length <= 2000);
 });
 
-const NO_QUIZZES: Quizzes = { running: () => null, settingsChosen: () => null };
+const NO_QUIZZES: Quizzes = { current: () => null, choose: () => null };
 
 test('stays up when Discord has a problem', async (t) => {
   const logged = t.mock.method(console, 'error', () => {});
@@ -228,7 +231,8 @@ test('suggests decks while somebody types, up to as many as Discord allows', asy
 });
 
 test('starts with the deck that was meant, or says privately that it is not clear', async (t) => {
-  const { bot, send } = await startBot(t);
+  const chosen: Settings[] = [];
+  const { send } = await startBot(t, { ...NO_QUIZZES, choose: (_, settings) => (chosen.push(settings), null) });
   const place = { context: InteractionContextType.BotDM };
   for (const [typed, deck] of [
     [undefined, '故事成語・諺'],
@@ -237,7 +241,7 @@ test('starts with the deck that was meant, or says privately that it is not clea
   ] as const) {
     const [answer] = await send(place, typed);
     assert.match(answer!.content, new RegExp(`${deck}, first to 5`));
-    assert.equal(bot.settings('c').deck, deck);
+    assert.deepEqual(chosen.pop(), { deck, points: 5, seconds: 30 });
   }
   for (const [typed, problem] of [
     ['四字', /^More than one deck fits "四字"/],
@@ -247,7 +251,7 @@ test('starts with the deck that was meant, or says privately that it is not clea
     assert.match(answer!.content, problem);
     assert.equal(answer!.flags, MessageFlags.Ephemeral);
     assert.equal(others.length, 0);
-    assert.equal(bot.settings('c').deck, '四字熟語 準1級', 'stays as it was');
+    assert.equal(chosen.length, 0, 'stays as it was');
   }
 });
 
@@ -255,22 +259,21 @@ test('says so if another quiz goes on first', async (t) => {
   const quiz = { deck: '四字熟語 準1級', points: 7, seconds: 30 };
   const chosen: string[][] = [];
   let goesOn: typeof quiz | null = quiz;
-  const { bot, send } = await startBot(t, {
-    running: () => quiz,
-    settingsChosen: (channelId, by) => {
-      chosen.push([channelId, by, bot.settings(channelId).deck]);
+  const { send } = await startBot(t, {
+    current: () => quiz,
+    choose: (channelId, { deck }, by) => {
+      chosen.push([channelId, deck, by]);
       return goesOn;
     },
   });
   const place = { context: InteractionContextType.BotDM };
   const [first] = await send(place, '四字熟語 2級');
   assert.match(first!.content, /準1級, first to 7.*Press 書く to join\.\nAfter this quiz: 四字熟語 2級, first to 5.*End quiz/s);
-  assert.deepEqual(chosen, [['c', 'aki', '四字熟語 2級']]);
+  assert.deepEqual(chosen, [['c', '四字熟語 2級', 'aki']]);
 
   const [button] = await send(place);
   assert.match(button!.content, /準1級, first to 7.*Press 書く to join\.$/, 'only asks for the button');
   assert.equal(chosen.length, 1);
-  assert.equal(bot.settings('c').deck, '四字熟語 2級');
 
   goesOn = null;
   const [now] = await send(place, '書き取り 2級');
@@ -281,8 +284,8 @@ test('posts the scores of a quiz that /kakitori has just ended after its reply',
   const summary = { settings: { deck: '国字', points: 3, seconds: 30 }, standings: [], questions: [] };
   let posted: Promise<void> | undefined;
   const { bot, client, send } = await startBot(t, {
-    running: () => null,
-    settingsChosen: (channelId) => {
+    current: () => null,
+    choose: (channelId) => {
       posted = bot.postResults(channelId, summary);
       return null;
     },

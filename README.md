@@ -11,8 +11,10 @@ question on a shared canvas (a Discord Activity), and the bot posts the scores.
    the answer adds 10 seconds.
    If a quiz is already running, other settings end it, provided that you are in it or
    nobody still there has taken part. Otherwise they come next. Without any options,
-   the button for the running quiz comes back.
-2. Players press 書く to join, and anyone presses Start.
+   the button for the quiz that others have open comes back.
+2. Players press 書く to join, and anyone presses Start. Before that, everyone in the
+   canvas can choose another deck, goal or time. A mix, such as 1級 mix, asks from
+   several decks in turn.
 3. Everyone writes the 【reading】 in kanji. Retries are free, and each box says what
    was read in it. Once somebody is right, the others have 15 seconds left. Every
    right answer is worth 1 point. What you haven't submitted when the time runs out
@@ -24,9 +26,12 @@ question on a shared canvas (a Discord Activity), and the bot posts the scores.
    Space and Enter press Submit or Next, whichever is showing.
    If your answer was refused but you were right, press 合ってるはず. You get the
    point once another player presses 認める, or at once if you play alone.
+   Press a kanji of the answer to see it written stroke by stroke.
 5. The first to reach the points wins, and the bot posts the scores. A game also
    ends when someone presses End quiz, after 3 questions nobody tried, or when
    everyone has been gone for 30 seconds.
+6. The canvas then lists every question, starting with those you missed. Open one to
+   see everyone's writing. "Play your misses again" asks everyone each of them once.
 
 You can write with a mouse, a pen or a finger. While a pen is around, touches don't
 write, so your palm can rest on the screen. The other end of the pen erases whole
@@ -43,6 +48,7 @@ the 新字体 is wrong. After a hint, copying only the strokes it showed is not 
 - `client/`: the canvas page (Vite).
 - `server/`: one program that serves the page, runs the games and is the bot.
   - `game.ts`: rules, timers and scores. `discord.ts`: bot and login.
+  - `mixes.ts`: which decks make a mix together.
   - `web.ts`: page and connections.
   - `grade.ts`: which answers count. It asks a neural network (`reader.ts`, which
     sees the pictures from `raster.ts`) and compares shapes (`recognise.ts`).
@@ -99,6 +105,9 @@ Words with kana between their kanji, such as 繰り返す, are left out. If the 
 repeats the answer, it shows 〇 there. Sentences of more than 100 characters lose their
 start or end. Other spellings that are just as right, such as 夕陽 for 夕日, are listed
 in `scripts/spellings.ts`.
+
+The mixes in `server/mixes.ts` find their decks by name, and only appear if you have at
+least two of them.
 
 `data/decks` is in `.gitignore` because the meanings quote dictionaries. Players
 only receive a question's answer and meaning once it is over, apart from the

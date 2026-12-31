@@ -9,6 +9,7 @@
   </head>
   <body>
     <main>
+      <p id="source" hidden></p>
       <header>
         <p id="prompt"></p>
         <p id="clock" role="timer"></p>
@@ -16,6 +17,12 @@
       <p id="choices" lang="ja" hidden></p>
       <section class="writing">
         <div id="boxes"></div>
+        <form id="settings" hidden>
+          <label>Deck <select lang="ja"></select></label>
+          <label>First to <select></select></label>
+          <label>Time for one kanji <select></select></label>
+          <p>Each extra kanji adds 10 seconds.</p>
+        </form>
         <div class="actions">
           <button id="main" class="primary" type="button" disabled>Start</button>
           <button id="undo" class="pen" type="button">Undo</button>
@@ -23,14 +30,16 @@
           <button id="add" class="pen" type="button">Add box</button>
           <button id="hint" class="pen" type="button">Hint</button>
           <button id="give-up" class="pen" type="button">Give up</button>
+          <button id="misses" type="button" hidden></button>
         </div>
-        <div id="writing" hidden></div>
+        <div id="writing" class="cards" hidden></div>
+        <div id="review" hidden></div>
       </section>
       <section class="side">
         <p id="result" role="status">Connecting…</p>
         <div id="answer" lang="ja" hidden>
           <p id="word"></p>
-          <p id="meaning"></p>
+          <p id="meaning" class="meaning"></p>
         </div>
         <ol id="players" aria-label="Scores"></ol>
         <button id="end" type="button" hidden>End quiz</button>

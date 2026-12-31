@@ -30,11 +30,14 @@ const toCopy = [...used].filter((kanji) => rare.has(kanji) && strokes[kanji] && 
 
 const { server } = startWeb({
   site: fileURLToPath(new URL('../dist', import.meta.url)),
-  questions: () =>
-    toCopy
+  names: ['書き写し'],
+  usual: { deck: '書き写し', points: 100, seconds: 300 },
+  decks: (name) => {
+    const questions = toCopy
       .filter((kanji) => !written.has(kanji))
-      .map((kanji) => ({ before: '書き写す：', reading: kanji, after: '', answers: [kanji], meaning: '' })),
-  settings: () => ({ deck: `${written.size} saved`, points: 100, seconds: 300 }),
+      .map((kanji) => ({ before: '書き写す：', reading: kanji, after: '', answers: [kanji], meaning: '' }));
+    return [{ name, questions }];
+  },
   read: async () => [],
   grade: ([box], _, { answers }) => {
     appendFileSync(samples, `${JSON.stringify({ kanji: answers[0], strokes: box })}\n`);

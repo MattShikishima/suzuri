@@ -1,4 +1,12 @@
-import { MOST_BOXES, type FlatStroke, type ToServer } from '../shared/protocol.ts';
+import {
+  type FlatStroke,
+  LEAST_SECONDS,
+  MOST_BOXES,
+  MOST_SECONDS,
+  MOST_TO_WIN,
+  type Settings,
+  type ToServer,
+} from '../shared/protocol.ts';
 
 const MOST_STROKES = 100;
 
@@ -11,6 +19,16 @@ function isBoxes(value: unknown, fewest = 1): value is FlatStroke[][] {
   const isBox = (box: unknown) =>
     Array.isArray(box) && box.length > 0 && box.length <= MOST_STROKES && box.every(isStroke);
   return Array.isArray(value) && value.length >= fewest && value.length <= MOST_BOXES && value.every(isBox);
+}
+
+/** The settings that a player chose, without anything else that came with them. */
+function readSettings(value: unknown): Settings | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { deck, points, seconds } = value as Record<string, unknown>;
+  const isBetween = (n: unknown, least: number, most: number): n is number =>
+    Number.isInteger(n) && (n as number) >= least && (n as number) <= most;
+  if (!isText(deck) || !isBetween(points, 1, MOST_TO_WIN) || !isBetween(seconds, LEAST_SECONDS, MOST_SECONDS)) return null;
+  return { deck, points, seconds };
 }
 
 /** Read a message from a player's browser. Returns null for anything malformed. */
@@ -29,7 +47,12 @@ export function readMessage(text: string): ToServer | null {
       return isText(m.name) ? { type: 'guest', name: m.name } : null;
     case 'resume':
       return isText(m.session) ? { type: 'resume', session: m.session } : null;
+    case 'choose': {
+      const settings = readSettings(m.settings);
+      return settings && { type: 'choose', settings };
+    }
     case 'start':
+    case 'misses':
     case 'end':
       return { type: m.type };
     case 'submit':
@@ -40,6 +63,7 @@ export function readMessage(text: string): ToServer | null {
     case 'give up':
     case 'ready':
     case 'appeal':
+    case 'look':
       return isNumber(m.number) ? { type: m.type, number: m.number } : null;
     case 'agree':
       return isNumber(m.number) && isText(m.player) ? { type: 'agree', number: m.number, player: m.player } : null;

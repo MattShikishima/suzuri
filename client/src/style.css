@@ -28,7 +28,8 @@ header {
   gap: 1rem;
 }
 #prompt { margin: 0; font-size: 1.8rem; line-height: 1.5; }
-#prompt mark {
+#source { grid-column: 1 / -1; margin: 0 0 -1rem; color: #949ba4; }
+mark {
   background: none;
   color: #f0b232;
   text-decoration: underline;
@@ -77,8 +78,20 @@ button {
   color: #fff;
   cursor: pointer;
 }
+#settings { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; margin-bottom: 1rem; }
+#settings label { display: grid; gap: 0.3rem; min-width: 0; color: #949ba4; }
+#settings p { flex-basis: 100%; margin: 0; color: #949ba4; }
+select {
+  font: inherit;
+  max-width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #4e5058;
+  border-radius: 6px;
+  background: #2b2d31;
+  color: #fff;
+}
 button:hover { background: #6d6f78; }
-button:focus-visible { outline: 2px solid #949cf7; outline-offset: 2px; }
+button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid #949cf7; outline-offset: 2px; }
 button:disabled { opacity: 0.5; cursor: default; }
 .primary { background: #5865f2; }
 .primary:hover { background: #4752c4; }
@@ -93,14 +106,14 @@ button:disabled { opacity: 0.5; cursor: default; }
 .erase:hover { background: #00000033; }
 #result { margin: 0 0 1rem; font-size: 1.1rem; min-height: 1.5em; }
 #result.correct { color: #57c98a; }
-#writing {
+.cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
   gap: 1.25rem 1.5rem;
   margin-top: 1.25rem;
 }
 /* The first row always has room for a button, so nothing moves when one appears. */
-#writing figure {
+.cards figure {
   margin: 0;
   min-width: 0;
   display: grid;
@@ -108,26 +121,44 @@ button:disabled { opacity: 0.5; cursor: default; }
   align-content: start;
   gap: 0.4rem 0.75rem;
 }
-#writing figure > :is(figcaption, button, span) { grid-row: 1; align-self: center; justify-self: start; }
-#writing figure > :is(button, span) { white-space: nowrap; }
-#writing figure > span { color: #949ba4; }
-#writing figcaption { max-width: 100%; line-height: 1.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#writing .correct figcaption { color: #57c98a; }
-#writing .correct figcaption::after { content: ' ✓'; }
-#writing figure > div { grid-area: 2 / 1 / 3 / 3; min-width: 0; display: flex; gap: 0.5rem; color: #949ba4; }
-#writing figure > div > div { flex: 1; min-width: 0; max-width: 13rem; }
-#writing svg { display: block; width: 100%; aspect-ratio: 1; border-radius: 8px; background: #fbfaf5; }
-#writing polyline { fill: none; stroke: #1b1b1f; stroke-linecap: round; stroke-linejoin: round; }
-#writing .read:empty { display: none; }
+.cards figure > :is(figcaption, button, span) { grid-row: 1; align-self: center; justify-self: start; }
+.cards figure > :is(button, span) { white-space: nowrap; }
+.cards figure > span { color: #949ba4; }
+.cards figcaption { max-width: 100%; line-height: 1.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cards .correct figcaption { color: #57c98a; }
+.cards .correct figcaption::after { content: ' ✓'; }
+.cards figure > div { grid-area: 2 / 1 / 3 / 3; min-width: 0; display: flex; gap: 0.5rem; color: #949ba4; }
+.cards figure > div > div { flex: 1; min-width: 0; max-width: 13rem; }
+.cards svg { display: block; width: 100%; aspect-ratio: 1; border-radius: 8px; background: #fbfaf5; }
+.cards polyline { fill: none; stroke: #1b1b1f; stroke-linecap: round; stroke-linejoin: round; }
+.cards .read:empty { display: none; }
+/* Pressing a model kanji shows it stroke by stroke, over a faint copy. */
+.cards g polyline { stroke: #dcd9cf; }
+.model { position: relative; display: block; width: 100%; padding: 0; background: none; }
+.model:hover { background: none; }
+.model::after { content: '▶'; position: absolute; top: 0.4rem; right: 0.5rem; color: #a9abb5; font-size: 0.8rem; line-height: 1; }
+.model:hover::after { color: #5865f2; }
+#review h2 { margin: 1.5rem 0 0.5rem; font-size: 1.1rem; }
+#review details { border-top: 1px solid #35373c; }
+#review summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+  padding: 0.6rem 0.25rem;
+  cursor: pointer;
+}
+#review summary:hover { background: #2b2d31; }
+#review summary::before { content: '▸'; color: #949ba4; }
+#review [open] summary::before { content: '▾'; }
+#review .sentence { flex: 1; min-width: min(100%, 14rem); line-height: 1.5; }
+#review .word { font-size: 1.3rem; }
+#review .who { color: #949ba4; overflow-wrap: anywhere; }
+#review .cards { margin: 0.5rem 0 0; }
 #word { margin: 0 0 0.5rem; font-size: 1.2rem; }
 /* Long meanings scroll, so the scores stay in view. */
-#meaning {
-  margin: 0.75rem 0 1.5rem;
-  max-height: max(12rem, 100dvh - 26rem);
-  overflow-y: auto;
-  line-height: 1.7;
-  white-space: pre-line;
-}
+.meaning { margin: 0.75rem 0 1.5rem; line-height: 1.7; white-space: pre-line; }
+#meaning { max-height: max(12rem, 100dvh - 26rem); overflow-y: auto; }
 #players { margin: 0 0 1rem; padding: 0; list-style: none; }
 #players li { display: flex; gap: 0.75rem; padding: 0.4rem 0; border-top: 1px solid #35373c; }
 #players .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -166,8 +197,11 @@ button:disabled { opacity: 0.5; cursor: default; }
   #writing { order: 1; margin: 0; }
   #answer { order: 2; }
   #players { order: 3; margin: 0; }
-  #end { order: 4; align-self: start; }
+  #end, #review { order: 4; }
+  #end { align-self: start; }
   #next { order: 4; margin: 0; }
+  #settings { margin: 0; }
+  #source { margin: 0 0 -0.75rem; }
   .credit { order: 5; margin: 0; }
   #result { margin: 0; }
   #boxes {
@@ -178,7 +212,7 @@ button:disabled { opacity: 0.5; cursor: default; }
   .box.current .erase { top: calc(var(--small) + 0.9rem); left: calc(50% + var(--large) / 2 - 2.6rem); }
   .actions { display: grid; grid-template-columns: repeat(5, auto); margin: 0; }
   .actions .pen { padding: 0.5rem 0; font-size: 0.9rem; }
-  #main { grid-column: 1 / -1; padding: 0.7rem; }
+  #main, #misses { grid-column: 1 / -1; padding: 0.7rem; }
 }
 /* Held sideways, or a low window: the buttons beside the box. */
 @media (min-width: 30rem) and (max-height: 27rem) {
@@ -194,8 +228,8 @@ button:disabled { opacity: 0.5; cursor: default; }
   .box.current .erase { top: 0.4rem; left: calc(var(--small) + 0.5rem + var(--large) - 2.6rem); }
   .actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(4.25rem, 1fr)); margin: 0; }
   .actions .pen { padding: 0.5rem 0; font-size: 0.9rem; }
-  #main { grid-column: 1 / -1; padding: 0.7rem; }
-  .actions, #writing { grid-column: 2; }
+  #main, #misses { grid-column: 1 / -1; padding: 0.7rem; }
+  .actions, #writing, #review { grid-column: 2; }
   #boxes[hidden] ~ * { grid-column: 1 / -1; }
 }
 /* No room for a third column: the scores go below the buttons. */

@@ -1,12 +1,16 @@
 import {
+  type AskedQuestion,
   EXTRA_SECONDS,
   fits,
   type FlatStroke,
   type GameView,
   type Hint,
+  missedBy,
+  type Model,
   MOST_HINTS,
   type Phase,
   type PlayerView,
+  type Prompt,
   sameSettings,
   type Settings,
   type Writing,
@@ -37,9 +41,18 @@ export interface Summary {
   questions: { question: Question; solvedBy: string[]; hinted: string[] }[];
 }
 
+/** A question that is over. */
+interface Asked extends Pick<AskedQuestion, 'number' | 'prompt' | 'players' | 'solvedBy' | 'hinted'> {
+  /** The name of its deck. */
+  deck: string;
+  question: Question;
+  writing: Writing[];
+}
+
 export interface GameOptions {
-  questions: (deck: string) => Deck['questions'];
-  /** Looked up when a game starts, so /kakitori can change them in between. */
+  /** The decks that questions come from: several for a mix. */
+  decks: (name: string) => readonly Pick<Deck, 'name' | 'questions'>[];
+  /** Looked up when a game starts, so they can change in between. */
   settings: () => Settings;
   /** `shown` holds the strokes of a hint for each box that must not just copy them. */
   grade: (boxes: FlatStroke[][], readings: Reading[], question: Question, shown: FlatStroke[][]) => Grade;
@@ -71,10 +84,17 @@ export class Game {
   #settings: Settings;
   #phase: Phase = 'lobby';
   #players = new Map<string, PlayerView>();
-  #queue: Deck['questions'] = [];
+  /** What is still to come from each deck. */
+  readonly #queues = new Map<string, Deck['questions']>();
+  /** The decks of a mix that have yet to have their turn. */
+  #turns: Pick<Deck, 'name' | 'questions'>[] = [];
+  /** What is still to come if this quiz asks the misses of the last one. */
+  #misses: Pick<Asked, 'deck' | 'question'>[] = [];
   #question: Question | null = null;
+  /** The deck of that question. */
+  #deck = '';
   #number = 0;
-  #asked: Summary['questions'] = [];
+  #asked: Asked[] = [];
   /** Whether anyone tried the current question, and how many went untried. */
   #tried = false;
   #idle = 0;
@@ -107,8 +127,7 @@ export class Game {
 
   /** Everyone's writing, or null while it would give the answer away. */
   get writing(): Writing[] | null {
-    if (this.#phase !== 'reveal') return null;
-    return [...this.#writing].map(([id, { boxes, readAs }]) => ({ id, boxes: compact(boxes), readAs }));
+    return this.#phase === 'reveal' ? this.#asked.at(-1)!.writing : null;
   }
 
   join(id: string, name: string): void {
@@ -178,10 +197,20 @@ export class Game {
   }
 
   start(by: string | null = null): void {
-    if (this.playing) return;
-    const settings = this.#options.settings();
-    if (settings.deck !== this.#settings.deck) this.#queue = [];
+    if (!this.playing) this.#begin(this.#options.settings(), by);
+  }
+
+  /** Start with the questions that `by` missed in the last quiz, if there are any. */
+  startMisses(by: string): void {
+    const missed = this.#phase === 'over' ? missedBy(by, this.#asked) : [];
+    if (!missed.length) return;
+    this.#misses = shuffled(missed);
+    this.#begin({ ...this.#options.settings(), deck: this.#settings.deck, misses: missed.length }, by);
+  }
+
+  #begin(settings: Settings, by: string | null): void {
     this.#settings = settings;
+    this.#turns = [];
     this.#idle = 0;
     this.#asked = [];
     this.#active.clear();
@@ -303,33 +332,43 @@ export class Game {
     const chosen = this.#options.settings();
     return {
       phase: this.#phase,
-      settings: this.playing ? this.#settings : chosen,
+      settings: this.settings,
       next: this.playing && !sameSettings(this.#settings, chosen) ? chosen : null,
       number: this.#number,
+      place: this.#asked.length + Number(this.#phase === 'question'),
       remaining: this.playing && !(this.#phase === 'reveal' && this.#noHurry) ? this.#remaining : null,
-      prompt: question && {
-        before: question.before,
-        reading: question.reading,
-        after: question.after,
-        choices: question.choices,
-      },
+      prompt: question && this.#prompt(question),
       answer:
         question && this.#phase === 'reveal'
-          ? {
-              answers: question.answers,
-              meaning: question.meaning,
-              models: [...question.answers[0]!].map((kanji) => ({
-                kanji,
-                strokes: this.#options.strokes(kanji),
-              })),
-            }
+          ? { answers: question.answers, meaning: question.meaning, models: this.#models(question) }
           : null,
       players: [...this.#players.values()].sort((a, b) => b.score - a.score),
     };
   }
 
+  /** Every question of the quiz that has just ended, or null if there is none. */
+  get review(): AskedQuestion[] | null {
+    if (this.#phase !== 'over' || !this.#asked.length) return null;
+    return this.#asked.map(({ number, prompt, question: { answers, meaning }, players, solvedBy, hinted }) => ({
+      number,
+      prompt,
+      answers,
+      meaning,
+      players,
+      solvedBy,
+      hinted,
+    }));
+  }
+
+  /** What everyone wrote for a question of the quiz that has just ended. */
+  drawings(number: number): { models: Model[]; writing: Writing[] } | null {
+    const asked = this.#phase === 'over' && this.#asked.find((asked) => asked.number === number);
+    return asked ? { models: this.#models(asked.question), writing: asked.writing } : null;
+  }
+
+  /** Those of the quiz that is being played, or else those chosen for the next one. */
   get settings(): Settings {
-    return this.#settings;
+    return this.playing ? this.#settings : this.#options.settings();
   }
 
   get number(): number {
@@ -369,10 +408,28 @@ export class Game {
     );
   }
 
+  #prompt({ before, reading, after, choices }: Question): Prompt {
+    return { before, reading, after, choices, deck: this.#deck === this.#settings.deck ? undefined : this.#deck };
+  }
+
+  #models({ answers }: Question): Model[] {
+    return [...answers[0]!].map((kanji) => ({ kanji, strokes: this.#options.strokes(kanji) }));
+  }
+
+  #pick(): Pick<Asked, 'deck' | 'question'> {
+    if (this.#settings.misses) return this.#misses.pop()!;
+    if (!this.#turns.length) this.#turns = shuffled(this.#options.decks(this.#settings.deck));
+    const { name, questions } = this.#turns.pop()!;
+    // Every question comes up once before any repeats, also over several quizzes.
+    if (!this.#queues.get(name)?.length) this.#queues.set(name, shuffled(questions));
+    const ways = [this.#queues.get(name)!.pop()!].flat();
+    return { deck: name, question: ways[Math.floor(Math.random() * ways.length)]! };
+  }
+
   #ask(): void {
-    if (!this.#queue.length) this.#queue = shuffled(this.#options.questions(this.#settings.deck));
-    const ways = [this.#queue.pop()!].flat();
-    this.#question = ways[Math.floor(Math.random() * ways.length)]!;
+    const { deck, question } = this.#pick();
+    this.#deck = deck;
+    this.#question = question;
     this.#number++;
     this.#tried = false;
     this.#writing.clear();
@@ -417,10 +474,19 @@ export class Game {
 
   /** Add the current question to the results. */
   #record(): void {
-    const players = [...this.#players.values()];
-    const solvedBy = players.filter((p) => p.status === 'correct').map((p) => p.id);
-    const hinted = players.filter((p) => p.hints).map((p) => p.id);
-    this.#asked.push({ question: this.#question!, solvedBy, hinted });
+    const all = [...this.#players.values()];
+    const ids = (players: PlayerView[]) => players.map(({ id }) => id);
+    this.#asked.push({
+      number: this.#number,
+      deck: this.#deck,
+      question: this.#question!,
+      prompt: this.#prompt(this.#question!),
+      // Someone who left may still have tried.
+      players: ids(all.filter(({ id, connected }) => connected || this.#writing.has(id))),
+      solvedBy: ids(all.filter(({ status }) => status === 'correct')),
+      hinted: ids(all.filter(({ hints }) => hints)),
+      writing: [...this.#writing].map(([id, { boxes, readAs }]) => ({ id, boxes: compact(boxes), readAs })),
+    });
   }
 
   #grant(player: PlayerView): void {
@@ -433,7 +499,8 @@ export class Game {
 
   #advance(): void {
     const best = Math.max(0, ...[...this.#players.values()].map((player) => player.score));
-    if (best >= this.#settings.points || this.#idle >= IDLE_LIMIT) this.end();
+    const isWon = this.#settings.misses ? !this.#misses.length : best >= this.#settings.points;
+    if (isWon || this.#idle >= IDLE_LIMIT) this.end();
     else this.#ask();
   }
 

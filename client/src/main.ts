@@ -1,15 +1,19 @@
 import {
+  type AskedQuestion,
   describeRules,
   fits,
-  type FlatStroke,
   type GameView,
+  missedBy,
   MOST_HINTS,
   type PlayerView,
   type ToServer,
   type Writing,
 } from '../../shared/protocol.ts';
 import { Boxes } from './boxes.ts';
+import { drawAnswer, drawWriting } from './cards.ts';
+import { Chooser } from './chooser.ts';
 import { Connection } from './connection.ts';
+import { describeAnswers, Review, showQuestion } from './review.ts';
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -23,6 +27,8 @@ const hint = byId<HTMLButtonElement>('hint');
 const result = byId('result');
 const clock = byId('clock');
 const boxes = new Boxes(byId('boxes'));
+const chooser = new Chooser(byId('settings'), (settings) => connection.send({ type: 'choose', settings }));
+const review = new Review(byId('review'), (number) => connection.send({ type: 'look', number }));
 
 let you = '';
 let game: GameView | null = null;
@@ -30,31 +36,39 @@ let game: GameView | null = null;
 let writing: Writing[] = [];
 /** Everyone's card for that question. They stay put, so no button moves away from under a pen. */
 const cards = new Map<string, HTMLElement>();
+/** Every question of the last quiz, once it is over. */
+let asked: AskedQuestion[] | null = null;
 let connected = false;
 /** Whether the message on show is about the connection, not the quiz. */
 let problemShown = true;
 /** When the current phase ends, on this computer's clock. */
 let deadline: number | null = null;
-/** When the last question ended, on this computer's clock. */
-let questionEnd = -Infinity;
+/** When the last question or quiz ended, on this computer's clock. */
+let lastEnd = -Infinity;
 /** The question whose time is up, though its answer isn't here yet. */
 let closed = 0;
 /** When something was sent that the server always answers, until any message comes. */
-let asked: number | null = null;
+let waitingSince: number | null = null;
 /** The server ends a question a few seconds after its time at the latest. Without any news, the connection is dead. */
 const NO_NEWS = 6000;
-/** Next can't be pressed for this long after a question ends. */
+/** Next and Play again can't be pressed for this long after a question or the quiz ends. */
 const BEFORE_NEXT = 1000;
 
 const connection = new Connection(
   (message) => {
-    asked = null;
+    waitingSince = null;
     if (message.type === 'welcome') {
       you = message.you;
       connected = true;
+      chooser.decks = message.decks;
     } else if (message.type === 'writing') {
       writing = message.writing;
       cards.clear();
+    } else if (message.type === 'review') {
+      // Coming back to the same quiz must not close what is open.
+      if (JSON.stringify(message.questions) !== JSON.stringify(asked)) asked = message.questions;
+    } else if (message.type === 'drawings') {
+      review.draw(message);
     } else if (message.type === 'game') {
       show(message.game);
     } else if (message.type === 'hint') {
@@ -76,7 +90,7 @@ const connection = new Connection(
   },
   (problem) => {
     connected = false;
-    asked = null;
+    waitingSince = null;
     main.disabled = true;
     say(problem);
     problemShown = true;
@@ -99,7 +113,7 @@ const othersWithAnswer = ({ players }: GameView) => players.filter(({ id, status
 function show(next: GameView): void {
   const previous = game;
   game = next;
-  if (previous?.phase === 'question' && next.phase !== 'question') questionEnd = performance.now();
+  if (previous && previous.phase !== next.phase && next.phase !== 'question') lastEnd = performance.now();
   deadline = next.remaining === null ? null : performance.now() + next.remaining;
   const me = next.players.find((player) => player.id === you);
   const playing = next.phase === 'question' || next.phase === 'reveal';
@@ -109,12 +123,14 @@ function show(next: GameView): void {
   const canWrite = isWriting(next);
 
   if (newQuestion) boxes.reset();
-  // The boxes come back when the quiz is over, with only what the player wrote.
-  if (next.phase !== 'question') boxes.guide([]);
+  if (next.phase === 'question') asked = null;
+  // The list of an ended quiz can be long.
+  if (previous?.phase !== next.phase) scrollTo(0, 0);
   boxes.enabled = canWrite;
+  byId('boxes').hidden = next.phase !== 'question';
   for (const button of document.querySelectorAll<HTMLButtonElement>('.pen')) {
     button.disabled = !canWrite;
-    button.hidden = next.phase === 'reveal';
+    button.hidden = next.phase !== 'question';
   }
   add.disabled = !canWrite || boxes.full;
   hint.disabled = !canWrite || me?.hints === MOST_HINTS;
@@ -122,9 +138,16 @@ function show(next: GameView): void {
   byId('next').hidden = !next.next;
   if (next.next) byId('next').textContent = `Next quiz: ${describeRules(next.next)}`;
 
+  byId('settings').hidden = playing;
+  if (!playing) chooser.show(next.settings);
+  const misses = missedBy(you, next.phase === 'over' && asked ? asked : []).length;
+  byId('misses').hidden = !misses;
+  byId('misses').textContent = `Play your misses again (${misses})`;
+
   showPrompt(next);
   showAnswer(next);
   showWriting(next);
+  review.show(next.phase === 'over' ? asked : null, next.players, you);
   showPlayers(next);
   showMainButton(next, me);
   tick();
@@ -146,42 +169,38 @@ function show(next: GameView): void {
   } else if (next.phase === 'over') {
     const best = next.players[0]?.score ?? 0;
     const winners = next.players.filter((player) => player.score === best).map((player) => player.name);
-    say(best ? `${winners.join(' and ')} won with ${best}.` : 'Nobody scored this time.');
+    if (next.players.length === 1 && asked) say(`You got ${best} of ${asked.length}.`);
+    else say(best ? `${winners.join(' and ')} won with ${best}.` : 'Nobody scored this time.');
   } else {
     say('Press Start when everyone is here.');
   }
   problemShown = false;
 }
 
-function showPrompt({ phase, prompt, settings }: GameView): void {
+function showPrompt({ phase, prompt, place, settings: { misses } }: GameView): void {
+  const source = [prompt && misses && `${place} of ${misses}`, prompt?.deck].filter(Boolean).join('、');
+  byId('source').textContent = source;
+  byId('source').hidden = !source;
   byId('choices').textContent = prompt?.choices ?? '';
   byId('choices').hidden = !prompt?.choices;
-  if (!prompt) {
-    const title = phase === 'over' ? 'Quiz over' : '書き取り';
-    byId('prompt').textContent = `${title}: ${describeRules(settings)}`;
-    return;
-  }
-  const target = document.createElement('mark');
-  target.textContent = prompt.reading;
-  byId('prompt').replaceChildren(prompt.before, target, prompt.after);
+  if (prompt) showQuestion(byId('prompt'), prompt);
+  else byId('prompt').textContent = phase === 'over' ? 'Quiz over' : '書き取り';
   byId('prompt').classList.toggle('long', byId('prompt').textContent!.length > 40);
 }
 
 function showAnswer({ answer }: GameView): void {
   byId('answer').hidden = !answer;
   if (!answer) return;
-  const [word, ...others] = answer.answers;
-  byId('word').textContent = others.length ? `${word}（別答: ${others.join('、')}）` : word!;
+  byId('word').textContent = describeAnswers(answer.answers);
   byId('meaning').textContent = answer.meaning;
 }
 
 /** Once a question is over, compare everyone's writing with the answer. */
 function showWriting({ answer, players, number }: GameView): void {
   const section = byId('writing');
-  byId('boxes').hidden = !!answer;
   section.hidden = !answer;
   if (!answer) return;
-  if (!cards.size) section.replaceChildren(drawCard('Answer', answer.models.map(({ strokes }) => drawBox(strokes, 109))));
+  if (!cards.size) section.replaceChildren(drawAnswer(answer.models));
   for (const player of players) {
     const mine = player.id === you;
     const sent = writing.find(({ id }) => id === player.id);
@@ -190,7 +209,7 @@ function showWriting({ answer, players, number }: GameView): void {
       // What you wrote before you gave up is only shown to you.
       const strokes = sent?.boxes ?? (mine ? boxes.read() : []);
       if (!strokes.length && !player.connected) continue;
-      card = drawCard(player.name, strokes.map((box) => drawBox(box, 1)), player.status === 'correct' ? '' : sent?.readAs);
+      card = drawWriting(player.name, strokes, player.status === 'correct' ? '' : sent?.readAs);
       if (mine) {
         const note = document.createElement('span');
         note.textContent = 'Waiting for someone to agree…';
@@ -205,26 +224,6 @@ function showWriting({ answer, players, number }: GameView): void {
     card.querySelector('button')!.hidden = mine ? !canAsk : !player.appealing;
     if (mine) card.querySelector('span')!.hidden = !player.appealing;
   }
-}
-
-/** `readAs` has what the quiz read in each drawing, if there is anything to say. */
-function drawCard(title: string, drawings: SVGSVGElement[], readAs = ''): HTMLElement {
-  const read = [...readAs];
-  const card = document.createElement('figure');
-  const caption = document.createElement('figcaption');
-  caption.textContent = title;
-  const row = document.createElement('div');
-  for (const [i, drawing] of drawings.entries()) {
-    const cell = document.createElement('div');
-    const note = document.createElement('p');
-    note.className = 'read';
-    if (read[i]) note.textContent = `read as ${read[i]}`;
-    cell.append(drawing, note);
-    row.append(cell);
-  }
-  if (!drawings.length) row.textContent = 'No answer';
-  card.append(caption, row);
-  return card;
 }
 
 function drawButton(label: string, title: string, message: ToServer): HTMLButtonElement {
@@ -277,27 +276,14 @@ function showMainButton({ phase, players }: GameView, me: PlayerView | undefined
     main.textContent = present.length > 1 ? `Next (${ready}/${present.length})` : 'Next';
   } else main.textContent = phase === 'over' ? 'Play again' : 'Start';
   // An answer sent just too late must not skip past the solution.
-  const wait = phase === 'question' ? 0 : questionEnd + BEFORE_NEXT - performance.now();
+  const wait = phase === 'question' ? 0 : lastEnd + BEFORE_NEXT - performance.now();
   if (wait > 0) setTimeout(() => game && showMainButton(game, game.players.find(({ id }) => id === you)), wait);
   main.disabled =
     !connected || wait > 0 || (phase === 'question' && !isWriting(game!)) || (phase === 'reveal' && !!me?.ready);
 }
 
-/** Draw one kanji whose coordinates run from 0 to `size`. */
-function drawBox(strokes: FlatStroke[], size: number): SVGSVGElement {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
-  svg.setAttribute('stroke-width', String(size / 31));
-  for (const stroke of strokes) {
-    const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
-    line.setAttribute('points', stroke.join(' '));
-    svg.append(line);
-  }
-  return svg;
-}
-
 function tick(): void {
-  if (connected && asked !== null && performance.now() > asked + NO_NEWS) connection.restart();
+  if (connected && waitingSince !== null && performance.now() > waitingSince + NO_NEWS) connection.restart();
   if (deadline === null) {
     clock.textContent = '';
     return;
@@ -328,7 +314,7 @@ function advance(): void {
     connection.send({ type: 'submit', number: game.number, boxes: written });
     return;
   }
-  asked = performance.now();
+  waitingSince = performance.now();
   if (game.phase === 'reveal') connection.send({ type: 'ready', number: game.number });
   else connection.send({ type: 'start' });
 }
@@ -347,6 +333,7 @@ byId('give-up').addEventListener('click', () => {
   if (game) connection.send({ type: 'give up', number: game.number });
 });
 byId('end').addEventListener('click', () => connection.send({ type: 'end' }));
+byId('misses').addEventListener('click', () => connection.send({ type: 'misses' }));
 
 // Writing doesn't move the keyboard focus here from Discord's own window, so take
 // it. pointerup, because browsers may refuse this for a pen before it lifts.

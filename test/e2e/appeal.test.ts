@@ -8,7 +8,7 @@ const deck = [{ before: '高い', reading: 'やま', after: 'に登る', answers
 const BETWEEN_ANSWERS = 600;
 /** The page ignores keys for this long after a question ends. */
 const BEFORE_NEXT = 1100;
-const BUTTON = '#writing button:visible';
+const BUTTON = '#writing figure > button:visible';
 
 test('a refused player gets the point once another player agrees', async (t) => {
   const { open, results, problems } = await startQuiz(t, { deck, points: 1 });

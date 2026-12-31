@@ -50,7 +50,7 @@ test('submits what is written when the time runs out', async (t) => {
     await player.see('figure:has-text("Ben") .read', 'read as 川');
     await player.see('figure:has-text("Chika")', 'No answer');
   }
-  assert.equal(await ben.quiz.locator('#writing button:visible').innerText(), '合ってるはず');
+  assert.equal(await ben.quiz.locator('#writing figure > button:visible').innerText(), '合ってるはず');
   const graded = [aki, ben, chika].map(({ received }) => received.filter(({ type }) => type === 'graded').length);
   assert.deepEqual(graded, [1, 1, 0]);
   assert.deepEqual(problems, []);

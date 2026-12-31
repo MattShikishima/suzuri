@@ -17,10 +17,13 @@ export interface Identity {
   channelId: string | null;
 }
 
-export interface WebOptions extends Pick<GameOptions, 'questions' | 'grade' | 'strokes' | 'onGranted'> {
+export interface WebOptions extends Pick<GameOptions, 'decks' | 'grade' | 'strokes' | 'onGranted'> {
   /** The folder with the built page. */
   site: string;
-  settings: (channelId: string | null) => ReturnType<GameOptions['settings']>;
+  /** The names of the decks and mixes to choose from. */
+  names: readonly string[];
+  /** The settings of a channel until somebody there chooses others. */
+  usual: Settings;
   /** Have the network look at each box. */
   read: (boxes: FlatStroke[][]) => Promise<Reading[]>;
   /** Check a player's Discord login. Throws if it isn't valid. */
@@ -35,10 +38,10 @@ export interface WebOptions extends Pick<GameOptions, 'questions' | 'grade' | 's
 
 /** What /kakitori has to know about the quizzes. */
 export interface Quizzes {
-  /** The settings of a quiz that is being played in this channel. */
-  running: (channelId: string) => Settings | null;
-  /** Use the new settings of this channel. Returns those of a quiz that goes on first. */
-  settingsChosen: (channelId: string, by: string) => Settings | null;
+  /** The settings of a quiz that is being played in this channel, or that somebody there is about to start. */
+  current: (channelId: string) => Settings | null;
+  /** Use new settings in this channel. Returns those of a quiz that goes on first. */
+  choose: (channelId: string, settings: Settings, by: string) => Settings | null;
 }
 
 export interface Web extends Quizzes {
@@ -104,6 +107,8 @@ export function startWeb(options: WebOptions): Web {
   });
 
   const rooms = new Map<string, Room>();
+  /** What was chosen last in each channel. */
+  const chosen = new Map<string | null, Settings>();
   /** Lets a player whose connection dropped come back without logging in again. */
   const sessions = new Map<string, Identity>();
   let guests = 0;
@@ -120,7 +125,7 @@ export function startWeb(options: WebOptions): Web {
     };
     const game = new Game({
       ...options,
-      settings: () => options.settings(channelId),
+      settings: () => chosen.get(channelId) ?? options.usual,
       onChange: () => sendAll({ type: 'game', game: room.game.view() }),
       onTimeUp: (number) => {
         room.owing = new Set(sockets.keys());
@@ -133,6 +138,8 @@ export function startWeb(options: WebOptions): Web {
         sendAll({ type: 'writing', writing });
       },
       onOver: (summary) => {
+        const { review } = room.game;
+        if (review) sendAll({ type: 'review', questions: review });
         const post: Promise<void> = options
           .onOver(channelId, summary)
           .catch((error) => console.error('Could not post the scores:', error))
@@ -174,9 +181,10 @@ export function startWeb(options: WebOptions): Web {
       const room = openRoom(identity);
       player = { id: identity.id, room };
       sessions.set(session, identity);
-      send(socket, { type: 'welcome', session, you: identity.id });
-      const { writing } = room.game;
+      send(socket, { type: 'welcome', session, you: identity.id, decks: options.names });
+      const { writing, review } = room.game;
       if (writing) send(socket, { type: 'writing', writing });
+      if (review) send(socket, { type: 'review', questions: review });
       room.sockets.set(socket, identity.id);
       room.game.join(identity.id, identity.name);
       const hint = room.game.hintOf(identity.id);
@@ -212,6 +220,16 @@ export function startWeb(options: WebOptions): Web {
         const { id, room } = player;
         if (message.type === 'start') {
           if (!stopping) room.game.start(id);
+        } else if (message.type === 'misses') {
+          if (!stopping) room.game.startMisses(id);
+        } else if (message.type === 'choose') {
+          // Not while somebody else has just pressed Start.
+          if (!room.game.playing && options.names.includes(message.settings.deck)) {
+            choose(room.channelId, message.settings, id);
+          }
+        } else if (message.type === 'look') {
+          const drawings = room.game.drawings(message.number);
+          if (drawings) send(socket, { type: 'drawings', number: message.number, ...drawings });
         } else if (message.type === 'end') room.game.end();
         else if (message.type === 'give up') room.game.giveUp(id, message.number);
         else if (message.type === 'ready') room.game.ready(id, message.number);
@@ -305,21 +323,26 @@ export function startWeb(options: WebOptions): Web {
     for (const socket of sockets.clients) socket.close();
   }
 
-  const gamesIn = (channelId: string) =>
+  const gamesIn = (channelId: string | null) =>
     [...rooms.values()].filter((room) => room.channelId === channelId).map(({ game }) => game);
+
+  function choose(channelId: string | null, settings: Settings, by: string): Settings | null {
+    chosen.set(channelId, settings);
+    const goingOn = gamesIn(channelId).map((game) => game.settingsChosen(by));
+    return goingOn.find((settings) => settings) ?? null;
+  }
 
   return {
     server,
     stop,
-    running: (channelId) => {
-      const playing = gamesIn(channelId).filter((game) => game.playing);
+    current: (channelId) => {
+      const games = gamesIn(channelId);
       // Those that everyone has left stay for a moment, in case somebody comes back.
-      return (playing.find((game) => !game.empty) ?? playing[0])?.settings ?? null;
+      const here = games.filter((game) => !game.empty);
+      const game = here.find((game) => game.playing) ?? games.find((game) => game.playing) ?? here[0];
+      return game?.settings ?? null;
     },
-    settingsChosen: (channelId, by) =>
-      gamesIn(channelId)
-        .map((game) => game.settingsChosen(by))
-        .find((settings) => settings) ?? null,
+    choose,
   };
 }
 

@@ -16,7 +16,14 @@ import {
   type ChatInputCommandInteraction,
   type Interaction,
 } from 'discord.js';
-import { describeRules, EXTRA_SECONDS, type Settings } from '../shared/protocol.ts';
+import {
+  describeGoal,
+  describeRules,
+  EXTRA_SECONDS,
+  LEAST_SECONDS,
+  MOST_SECONDS,
+  MOST_TO_WIN,
+} from '../shared/protocol.ts';
 import type { Summary } from './game.ts';
 import type { Identity, Quizzes } from './web.ts';
 
@@ -99,7 +106,7 @@ export function formatResults({ settings, standings, questions }: Summary): stri
     return `${q.before}【${q.reading}】${q.after} → **${q.answers[0]}** ${who}`;
   });
   const hidden = questions.length - shown.length;
-  const heading = `**書き取り: final scores** (${settings.deck}, first to ${settings.points})`;
+  const heading = `**書き取り: final scores** (${settings.deck}, ${describeGoal(settings)})`;
   const lines = [heading, ...scores, '', ...(hidden ? [`(${hidden} earlier questions not shown)`] : []), ...list];
   while (lines.join('\n').length > 2000) lines.pop();
   return lines.join('\n');
@@ -150,14 +157,14 @@ const buildCommand = (decks: readonly string[]) =>
         .setName('points')
         .setDescription(`Points needed to win (normally ${DEFAULTS.points})`)
         .setMinValue(1)
-        .setMaxValue(50),
+        .setMaxValue(MOST_TO_WIN),
     )
     .addIntegerOption((option) =>
       option
         .setName('seconds')
         .setDescription(`Time to write one kanji (normally ${DEFAULTS.seconds}). Each extra kanji adds ${EXTRA_SECONDS}.`)
-        .setMinValue(15)
-        .setMaxValue(300),
+        .setMinValue(LEAST_SECONDS)
+        .setMaxValue(MOST_SECONDS),
     )
     .setIntegrationTypes(ApplicationIntegrationType.GuildInstall, ApplicationIntegrationType.UserInstall)
     .setContexts(
@@ -170,7 +177,6 @@ export class Bot {
   readonly #decks: readonly string[];
   readonly #quizzes: Quizzes;
   readonly #client = new Client({ intents: [GatewayIntentBits.Guilds] });
-  readonly #settings = new Map<string, Settings>();
   /** Recent commands and button presses by channel, newest first. */
   readonly #recent = new Map<string, Answered[]>();
 
@@ -207,10 +213,6 @@ export class Bot {
   /** Whether it is connected. The client's own isReady() stays true when the connection is lost. */
   get ready(): boolean {
     return this.#client.isReady() && this.#client.ws.shards.every(({ status }) => status === Status.Ready);
-  }
-
-  settings(channelId: string | null): Settings {
-    return this.#settings.get(channelId ?? '') ?? { ...DEFAULTS, deck: this.#decks[0]! };
   }
 
   async postResults(channelId: string, summary: Summary): Promise<void> {
@@ -270,19 +272,18 @@ export class Bot {
         points: interaction.options.getInteger('points') ?? DEFAULTS.points,
         seconds: interaction.options.getInteger('seconds') ?? DEFAULTS.seconds,
       };
-      // Without any options, somebody may only want the button for a quiz that is already running.
-      let running = interaction.options.data.length ? null : this.#quizzes.running(interaction.channelId);
+      // Without any options, somebody may only want the button for a quiz that others have open already.
+      let current = interaction.options.data.length ? null : this.#quizzes.current(interaction.channelId);
       let next = '';
-      if (!running) {
-        this.#settings.set(interaction.channelId, settings);
-        running = this.#quizzes.settingsChosen(interaction.channelId, interaction.user.id);
-        if (running) {
+      if (!current) {
+        current = this.#quizzes.choose(interaction.channelId, settings, interaction.user.id);
+        if (current) {
           next = `\nAfter this quiz: ${describeRules(settings)}. To play that now, press End quiz in the canvas.`;
         }
       }
       const button = new ButtonBuilder().setCustomId(OPEN_CANVAS).setLabel('書く').setStyle(ButtonStyle.Primary);
       const reply = interaction.reply({
-        content: `**書き取り**: ${describeRules(running ?? settings)}. Press 書く to join.${next}`,
+        content: `**書き取り**: ${describeRules(current ?? settings)}. Press 書く to join.${next}`,
         components: [new ActionRowBuilder<ButtonBuilder>().addComponents(button)],
       });
       // Before the reply has arrived, as the scores of a quiz that this has just ended may need it.

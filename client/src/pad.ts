@@ -1,4 +1,5 @@
 import type { FlatStroke } from '../../shared/protocol.ts';
+import { MODEL_SIZE } from './cards.ts';
 
 /** One sample of a stroke. x and y run from 0 to 1 across the canvas. */
 export interface Point {
@@ -10,9 +11,6 @@ export interface Point {
 }
 
 export type Stroke = Point[];
-
-/** The size of a kanji in KanjiVG. */
-const MODEL_SIZE = 109;
 
 /** How near the eraser must come to a stroke, in parts of the canvas. */
 const ERASER_REACH = 0.025;
