@@ -27,6 +27,8 @@ question on a shared canvas (a Discord Activity), and the bot posts the scores.
    If your answer was refused but you were right, press 合ってるはず. You get the
    point once another player presses 認める, or at once if you play alone.
    Press a kanji of the answer to see it written stroke by stroke.
+   If you were right but a stroke seems to be missing, a note says so and the answer
+   shows that stroke in orange. It costs no point.
 5. The first to reach the points wins, and the bot posts the scores. A game also
    ends when someone presses End quiz, after 3 questions nobody tried, or when
    everyone has been gone for 30 seconds.
@@ -249,10 +251,16 @@ The network knows the 6,355 kanji of JIS X 0208. `data/classes.json` adds the ot
 `data/kanji.json`, and 々: `npm run build-classes` works out from their strokes what the
 network would have learnt for them. Run it after changing `kanji.json`.
 
-`npm run benchmark` measures this with real handwriting, from the
+A stroke seems to be missing if no line can be read as it, not even as part of joined
+strokes, and hardly any ink is near it. With real writing this finds about 85% of single
+missing strokes, and is wrong about fewer than 1% of complete kanji. Some strokes may be
+left out, such as one dot of the 辶 in 遜: see `SHORTER` in `scripts/build-kanji.ts`.
+
+`npm run benchmark` measures all this with real handwriting, from the
 [Tegaki project](https://github.com/tegaki/tegaki) and from you, also with strokes
-joined, added or left out. Run it before and after changing the grading. To add your own writing, run `npm run samples` and copy
-the kanji it shows. They are saved in `data/samples`, which git ignores.
+joined, added or left out. Run it before and after changing the grading. To add your
+own writing, run `npm run samples` and copy the kanji it shows. They are saved in
+`data/samples`, which git ignores.
 
 Answers that got the point through 合ってるはず are test cases too, and the benchmark
 counts how many of them are accepted now. `npm run dev` saves them there as well.

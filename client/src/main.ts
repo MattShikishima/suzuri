@@ -200,16 +200,16 @@ function showWriting({ answer, players, number }: GameView): void {
   const section = byId('writing');
   section.hidden = !answer;
   if (!answer) return;
-  if (!cards.size) section.replaceChildren(drawAnswer(answer.models));
+  if (!cards.size) section.replaceChildren(drawAnswer(answer.models, writing.find(({ id }) => id === you)));
   for (const player of players) {
     const mine = player.id === you;
     const sent = writing.find(({ id }) => id === player.id);
     let card = cards.get(player.id);
     if (!card) {
       // What you wrote before you gave up is only shown to you.
-      const strokes = sent?.boxes ?? (mine ? boxes.read() : []);
-      if (!strokes.length && !player.connected) continue;
-      card = drawWriting(player.name, strokes, player.status === 'correct' ? '' : sent?.readAs);
+      const shown = sent ?? { boxes: mine ? boxes.read() : [], readAs: '' };
+      if (!shown.boxes.length && !player.connected) continue;
+      card = drawWriting(player.name, shown, player.status === 'correct');
       if (mine) {
         const note = document.createElement('span');
         note.textContent = 'Waiting for someone to agree…';

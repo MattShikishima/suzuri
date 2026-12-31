@@ -95,6 +95,8 @@ export interface Writing {
   boxes: FlatStroke[][];
   /** One character for each box, as in a grade. */
   readAs: string;
+  /** For each box of a right answer, the strokes of the kanji in `readAs` that seem to be missing, counted from 0. */
+  missing?: number[][];
 }
 
 /** A question of the quiz that has just ended. */

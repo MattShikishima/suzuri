@@ -134,6 +134,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .cards .read:empty { display: none; }
 /* Pressing a model kanji shows it stroke by stroke, over a faint copy. */
 .cards g polyline { stroke: #dcd9cf; }
+.cards svg > .missing { stroke: #e06c00; }
 .model { position: relative; display: block; width: 100%; padding: 0; background: none; }
 .model:hover { background: none; }
 .model::after { content: '▶'; position: absolute; top: 0.4rem; right: 0.5rem; color: #a9abb5; font-size: 0.8rem; line-height: 1; }
@@ -243,5 +244,6 @@ button:disabled { opacity: 0.5; cursor: default; }
   }
   .actions { grid-area: 3 / 2; margin-top: 0.75rem; }
   .side { grid-area: 4 / 2; margin-top: 0.75rem; }
-  main:has(#boxes[hidden]) { display: block; }
+  main:has(#boxes[hidden]) { display: flex; flex-direction: column; gap: 0.5rem; }
+  #review { order: 1; }
 }

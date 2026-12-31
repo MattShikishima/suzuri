@@ -248,8 +248,9 @@ export class Game {
     // Someone who was writing it again when the time ran out may still ask for the point for the whole word.
     const { answers } = this.#question!;
     const unfinished = this.#closing && !fits(boxes, answers) && fits(this.#writing.get(id)?.boxes ?? [], answers);
-    if (!unfinished) this.#writing.set(id, { boxes, readAs: grade.readAs });
-    if (grade.answer) {
+    const { answer, ...read } = grade;
+    if (!unfinished) this.#writing.set(id, { boxes, ...read });
+    if (answer) {
       const first = ![...this.#players.values()].some((other) => other.status === 'correct');
       player.status = 'correct';
       player.score++;
@@ -485,7 +486,7 @@ export class Game {
       players: ids(all.filter(({ id, connected }) => connected || this.#writing.has(id))),
       solvedBy: ids(all.filter(({ status }) => status === 'correct')),
       hinted: ids(all.filter(({ hints }) => hints)),
-      writing: [...this.#writing].map(([id, { boxes, readAs }]) => ({ id, boxes: compact(boxes), readAs })),
+      writing: [...this.#writing].map(([id, { boxes, ...rest }]) => ({ id, boxes: compact(boxes), ...rest })),
     });
   }
 

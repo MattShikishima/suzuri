@@ -207,7 +207,7 @@ export function startWeb(options: WebOptions): Web {
       // meanwhile. If it ever moves elsewhere, note first when answers came.
       const readings = await options.read(boxes);
       const grade = room.game.submit(id, number, boxes, readings);
-      if (grade) send(socket, { type: 'graded', number, ...grade });
+      if (grade) send(socket, { type: 'graded', number, answer: grade.answer, readAs: grade.readAs });
     }
 
     /** This connection owes nothing more. */

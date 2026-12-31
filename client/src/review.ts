@@ -20,6 +20,7 @@ export class Review {
   readonly #look: (number: number) => void;
   #shown: AskedQuestion[] | null = null;
   #players: readonly PlayerView[] = [];
+  #you = '';
   /** What each question shows once it is opened. */
   #contents = new Map<number, { question: AskedQuestion; cards: HTMLElement }>();
 
@@ -32,6 +33,7 @@ export class Review {
   show(questions: AskedQuestion[] | null, players: readonly PlayerView[], you: string): void {
     this.#container.hidden = !questions;
     this.#players = players;
+    this.#you = you;
     // Leave open what is open when somebody comes or goes.
     if (questions === this.#shown) return;
     this.#shown = questions;
@@ -49,10 +51,10 @@ export class Review {
     const { question, cards } = this.#contents.get(number) ?? {};
     if (!question || !cards) return;
     cards.replaceChildren(
-      drawAnswer(models),
-      ...writing.map(({ id, boxes, readAs }) => {
-        const isRight = question.solvedBy.includes(id);
-        const card = drawWriting(this.#name(id), boxes, isRight ? '' : readAs);
+      drawAnswer(models, writing.find(({ id }) => id === this.#you)),
+      ...writing.map((written) => {
+        const isRight = question.solvedBy.includes(written.id);
+        const card = drawWriting(this.#name(written.id), written, isRight);
         card.classList.toggle('correct', isRight);
         return card;
       }),

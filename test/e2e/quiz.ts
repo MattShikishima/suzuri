@@ -156,8 +156,8 @@ export class Player {
     return (await canvas.boundingBox())!;
   }
 
-  /** Write a word with a pen, one kanji in each box, in place of what is there. */
-  async write(word: string): Promise<void> {
+  /** Write a word with a pen, one kanji in each box, in place of what is there. Leaves out stroke `without` of each. */
+  async write(word: string, without = -1): Promise<void> {
     // Not a real click, which would give the quiz the keyboard before any writing.
     await this.quiz.locator('#clear').dispatchEvent('click');
     const devtools = await this.page.context().newCDPSession(this.page);
@@ -165,7 +165,7 @@ export class Player {
       const boxes = this.quiz.locator('#boxes canvas');
       while ((await boxes.count()) <= i) await this.click('#add');
       const box = await this.box(i);
-      for (const stroke of kanji[character]!) {
+      for (const stroke of kanji[character]!.toSpliced(without, without < 0 ? 0 : 1)) {
         const point = (type: 'mousePressed' | 'mouseMoved' | 'mouseReleased', at: number) =>
           devtools.send('Input.dispatchMouseEvent', {
             type,

@@ -3,7 +3,16 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
-import { grade, prepare, prepareVariants, readKanji, toLine, type KanjiFile, type VariantsFile } from '../server/grade.ts';
+import {
+  grade,
+  missingStrokes,
+  prepare,
+  prepareVariants,
+  readKanji,
+  toLine,
+  type KanjiFile,
+  type VariantsFile,
+} from '../server/grade.ts';
 import type { Deck } from '../server/questions.ts';
 import { loadReader, type ClassesFile } from '../server/reader.ts';
 import type { Line } from '../server/recognise.ts';
@@ -37,6 +46,8 @@ interface Result {
   accepted: boolean;
   /** Other kanji that this would also pass as. */
   others: string[];
+  /** The quiz would say that a stroke seems to be missing. */
+  noted: boolean;
 }
 
 function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {
@@ -130,6 +141,8 @@ const PAIRS =
   '傅傳 專尃 欧殴 睛晴 稟凛 粟栗 臘蝋 膺贋 梁粱 籍藉 蹟積 辨辯 遂逐 鍛鍜 隋随 雎睢 飢飯 殼殻 鴬鷲';
 
 const MISSING = 'without 3 strokes';
+/** May count, but the quiz should notice. */
+const ONE_MISSING = 'without 1 stroke';
 const OLD = '旧字体 asked, 旧字体';
 const NEW = '旧字体 asked, 新字体';
 const LOOKALIKES = 'closest pairs, the other one';
@@ -156,6 +169,7 @@ async function* cases(): AsyncGenerator<Case> {
       if (samples.length > 1000 && seed % 5) continue;
       yield { group: 'strokes joined', lines: joined(lines, seed, 0.6), kanji };
       yield { group: 'two stray marks', lines: marked(lines, seed, 2), kanji };
+      if (lines.length > 1) yield { group: ONE_MISSING, lines: lines.toSpliced(seed % lines.length, 1), kanji };
       if (lines.length < 8) continue;
       const from = seed % (lines.length - 2);
       yield { group: MISSING, lines: lines.toSpliced(from, 3), kanji };
@@ -197,10 +211,11 @@ async function work({ index, count }: { index: number; count: number }): Promise
     if (n++ % count !== index) continue;
     const [reading] = await read([lines]);
     const right = mistake ? [kanji] : [kanji, ...(variants.get(kanji) ?? [])];
-    const accepted = readKanji(lines, reading!, right, known, mistake).accepted.size > 0;
-    const guesses = mistake || isWrong(group) ? [] : reading!.closest(50);
+    const { accepted, looksLike } = readKanji(lines, reading!, right, known, mistake);
+    const noted = accepted.size > 0 && missingStrokes(looksLike!, accepted, lines, known).length > 0;
+    const guesses = mistake || isWrong(group) || group === ONE_MISSING ? [] : reading!.closest(50);
     const others = [...readKanji(lines, reading!, guesses, known).accepted].filter((other) => !isVariant(other, kanji));
-    results.push({ group, kanji, accepted, others });
+    results.push({ group, kanji, accepted: accepted.size > 0, others, noted });
   }
   return results;
 }
@@ -225,7 +240,7 @@ async function main(): Promise<void> {
   const show = (title: string, wrong: boolean) => {
     console.log(`\n${title.padEnd(42)} boxes  ${wrong ? 'accepted' : 'refused   also accepted as another'}`);
     for (const [group, results] of groups) {
-      if (isWrong(group) !== wrong) continue;
+      if (isWrong(group) !== wrong || group === ONE_MISSING) continue;
       const bad = results.filter(({ accepted }) => accepted === wrong);
       const confused = results.filter(({ others }) => others.length);
       console.log(
@@ -239,6 +254,15 @@ async function main(): Promise<void> {
   };
   show('Right, so none should be refused:', false);
   show('Wrong, so none should be accepted:', true);
+
+  console.log(`\n${'Accepted, but "a stroke missing?"'.padEnd(42)} boxes  noted`);
+  for (const [group, results] of groups) {
+    if (isWrong(group)) continue;
+    const accepted = results.filter((result) => result.accepted);
+    const noted = accepted.filter((result) => result.noted);
+    console.log(group.padEnd(42), String(accepted.length).padStart(5), percent(noted.length, accepted.length).padStart(6));
+    if (noted.length && group !== ONE_MISSING) console.log(`    ${list(noted.map(({ kanji }) => kanji))}`);
+  }
 
   const refusedFile = new URL(REFUSED, samplesFolder);
   if (!existsSync(refusedFile)) return;

@@ -110,3 +110,44 @@ test('draws a model kanji stroke by stroke', async (t) => {
   assert.equal(await aki.text('#main'), 'Next');
   assert.deepEqual(problems, []);
 });
+
+test('notes a stroke that seems to be missing', async (t) => {
+  const word = '学校';
+  const { open, results, problems } = await startQuiz(t, {
+    deck: [{ before: '', reading: 'がっこう', after: 'へ行く', answers: [word], meaning: '学ぶ所' }],
+  });
+  const [aki, ben] = await Promise.all([open('Aki'), open('Ben')]);
+  await aki.see('#players', /Ben/);
+  await aki.click('#main');
+  await Promise.all([aki.see('#main', 'Submit'), ben.see('#main', 'Submit')]);
+  const LEFT_OUT = 7;
+  await aki.write(word, LEFT_OUT);
+  await aki.click('#main');
+  await ben.write(word);
+  await ben.click('#main');
+  /** Which strokes stand out in each kanji of the answer. */
+  const missing = ({ quiz }: typeof aki, section: string) =>
+    quiz.locator(`${section} .model`).evaluateAll((models) =>
+      models.map((model) => [...model.querySelectorAll('svg > polyline')].flatMap((line, i) => (line.matches('.missing') ? [i] : []))),
+    );
+  /** What it says below the writing of both players. */
+  const checkNotes = async ({ quiz }: typeof aki, section: string) => {
+    const notes = (name: string) => quiz.locator(`${section} figure`, { hasText: name }).locator('.read').allTextContents();
+    assert.deepEqual(await notes('Aki'), ['a stroke missing?', 'a stroke missing?']);
+    assert.deepEqual(await notes('Ben'), ['', '']);
+  };
+  for (const player of [aki, ben]) {
+    await player.see('#main:enabled', 'Next');
+    await checkNotes(player, '#writing');
+  }
+  assert.deepEqual(await missing(aki, '#writing'), [[LEFT_OUT], [LEFT_OUT]]);
+  assert.deepEqual(await missing(ben, '#writing'), [[], []], 'only for whoever left it out');
+
+  await aki.click('#end');
+  await aki.click('#review summary');
+  await aki.see('#review .read', 'a stroke missing?');
+  await checkNotes(aki, '#review');
+  assert.deepEqual(await missing(aki, '#review'), [[LEFT_OUT], [LEFT_OUT]]);
+  assert.deepEqual(results[0]!.standings.map(({ score }) => score), [1, 1], 'it costs nothing');
+  assert.deepEqual(problems, []);
+});

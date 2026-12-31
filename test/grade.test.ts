@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Line } from '../server/recognise.ts';
+import { missing, type Line } from '../server/recognise.ts';
 import { gradeBoxes, known, model, readBoxes, untidy, variants } from './helpers.ts';
 import { joined, marked } from './writing.ts';
 
@@ -127,7 +127,7 @@ test('accepts 々 for a repeated kanji', async () => {
     [[705, 312], [840, 268], [855, 285], [820, 345], [770, 388]],
     [[705, 390], [760, 400], [808, 446]],
   ];
-  assert.deepEqual(await gradeBoxes([抑, 々], ['抑抑']), { answer: '抑抑', readAs: '抑々' });
+  assert.deepEqual(await gradeBoxes([抑, 々], ['抑抑']), { answer: '抑抑', readAs: '抑々', missing: [[], []] });
   assert.equal((await gradeBoxes([抑, 抑], ['抑抑'])).answer, '抑抑');
   assert.equal((await gradeBoxes([抑, 抑], ['抑々'])).answer, '抑々', 'the other way round');
   assert.equal((await gradeBoxes([抑, model('揚')], ['抑々'])).answer, null, 'not repeated');
@@ -272,6 +272,53 @@ test('wants more than the strokes that a hint showed', async () => {
     const boxes = [...written].map((kanji) => untidy(kanji, 3, 3));
     const shown = [...answer].map((kanji, i) => model(kanji).slice(0, counts[i]));
     assert.equal((await gradeBoxes(boxes, [answer], { variants, shown })).answer, answer, written);
+  }
+});
+
+test('notices a missing stroke', async () => {
+  let [right, wrong, all] = [0, 0, 0];
+  for (const kanji of '遅書謝議鬱川') {
+    const lines = untidy(kanji, 4, 2);
+    for (const left of lines.keys()) {
+      const result = await gradeBoxes([lines.toSpliced(left, 1)], [kanji]);
+      if (!result.answer) continue;
+      all++;
+      const [noted] = result.missing!;
+      if (noted!.includes(left)) right++;
+      else if (noted!.length) wrong++;
+    }
+  }
+  assert.ok(right > all * 0.9 && wrong < all * 0.05, `${right} of ${all} right, ${wrong} wrong`);
+  // Each box on its own. Without 言 there is nothing to say, as that is another kanji.
+  const [感, 謝] = [untidy('感', 2, 2), untidy('謝', 2, 2)];
+  assert.deepEqual((await gradeBoxes([感.toSpliced(7, 1), 謝], ['感謝'])).missing, [[7], []]);
+  assert.equal((await gradeBoxes([感, 謝.slice(7)], ['感謝'])).missing, undefined);
+  // Whoever leaves out four or more joins strokes, and it would be hard to say which.
+  assert.deepEqual(missing(model('議'), untidy('議', 2, 2).slice(3)), [0, 1, 2]);
+  assert.deepEqual(missing(model('議'), untidy('議', 2, 2).slice(4)), []);
+});
+
+test('does not miss strokes that are only joined, or may be left out', async () => {
+  const complete = async (written: string, lines: Line[], answer = written) => {
+    const result = await gradeBoxes([lines], [answer], { variants });
+    if (result.answer) assert.deepEqual(result.missing, [[]], `${written} for ${answer} in ${lines.length} strokes`);
+    return result.answer ? 1 : 0;
+  };
+  for (const kanji of '書謝口糸近漢泣駅') {
+    let accepted = 0;
+    for (let seed = 1; seed <= 8; seed++) {
+      for (const often of [0.3, 0.9]) accepted += await complete(kanji, joined(untidy(kanji, seed, 3), seed, often));
+    }
+    assert.ok(accepted >= 14, `${kanji}: ${accepted} of 16 accepted`);
+  }
+  for (const [kanji, lines] of Object.entries(handwriting)) assert.equal(await complete(kanji, lines), 1);
+  // One dot on 辶, 葛 as in 渇, 嗅 with 大 for 犬, and 僅 as in 謹 are all correct.
+  for (const [kanji, stroke] of [['遜', 10], ['謎', 13], ['葛', 10], ['嗅', 12], ['僅', 5], ['迍', 5]] as const) {
+    assert.equal(await complete(kanji, untidy(kanji, 3, 2).toSpliced(stroke, 1)), 1, kanji);
+  }
+  // Each of these has fewer strokes than the other form, which also counts.
+  for (const [answer, written] of [['著', '\ufa5f'], ['\ufa5f', '著'], ['漢', '\ufa47'], ['\ufa47', '漢'], ['黄', '黃'], ['黃', '黄']] as const) {
+    assert.equal(await complete(written, untidy(written, 3, 2), answer), 1, `${written} for ${answer}`);
   }
 });
 

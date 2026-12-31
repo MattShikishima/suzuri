@@ -1,11 +1,13 @@
 import type { FlatStroke } from '../shared/protocol.ts';
 import type { Reading } from './reader.ts';
-import { distance, shape, uncovered, type Line } from './recognise.ts';
+import { distance, missing, shape, uncovered, type Line } from './recognise.ts';
 
 /** kanji.json: strokes in a 109 by 109 square. */
 export interface KanjiFile {
   source: string;
   kanji: Record<string, FlatStroke[]>;
+  /** Strokes that are also correct to leave out, counted from 0, such as a dot of the 辶 in 遜. */
+  optional?: Record<string, number[]>;
 }
 
 export interface Grade {
@@ -13,6 +15,8 @@ export interface Grade {
   answer: string | null;
   /** What the writing looks most like, with ？ for anything unreadable. */
   readAs: string;
+  /** If it is right, which strokes of each kanji in `readAs` seem to be missing. */
+  missing?: number[][];
 }
 
 /** How far the network's score for an answer may be below its score for the best kanji. */
@@ -57,6 +61,7 @@ export interface VariantsFile {
 export interface Model {
   shape: Float32Array;
   strokes: readonly Line[];
+  optional: readonly number[];
 }
 
 type Known = ReadonlyMap<string, Model>;
@@ -66,7 +71,7 @@ export function prepare(file: KanjiFile): Map<string, Model> {
   return new Map(
     Object.entries(file.kanji).map(([kanji, flat]) => {
       const strokes = flat.map(toLine);
-      return [kanji, { shape: shape(strokes), strokes }];
+      return [kanji, { shape: shape(strokes), strokes, optional: file.optional?.[kanji] ?? [] }];
     }),
   );
 }
@@ -132,7 +137,29 @@ export function grade(
   return {
     answer: written?.answer ?? null,
     readAs: read.map(({ looksLike }) => looksLike ?? '？').join(''),
+    ...(written && {
+      missing: read.map(({ accepted, looksLike }, i) => missingStrokes(looksLike!, accepted, boxes[i]!, known)),
+    }),
   };
+}
+
+/**
+ * Which strokes of a kanji seem to be missing. None if the writing is complete as another
+ * accepted spelling: 者 has a stroke less than its 旧字体, and may look more like that.
+ */
+export function missingStrokes(
+  kanji: string,
+  accepted: ReadonlySet<string>,
+  lines: readonly Line[],
+  known: Known,
+): number[] {
+  const found = new Map(
+    [...accepted].map((spelling) => {
+      const { strokes, optional } = known.get(spelling)!;
+      return [spelling, missing(strokes, lines).filter((i) => !optional.includes(i))];
+    }),
+  );
+  return [...found.values()].every((strokes) => strokes.length) ? found.get(kanji)! : [];
 }
 
 /** The ways to write each kanji. A repeat of the one before it can also be 々, and the other way round. */

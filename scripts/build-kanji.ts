@@ -93,10 +93,51 @@ function simplify(flat: number[]): number[] {
   return flat.length > 2 ? [...out, ...flat.slice(-2)] : out;
 }
 
+const svgOf = (code: string) => readFileSync(join(input!, `${code.padStart(5, '0')}.svg`), 'utf8');
+
 /** The paths in the file of a code point, such as 51ac for 冬. */
 function pathsOf(code: string): string[] {
-  const svg = readFileSync(join(input!, `${code.padStart(5, '0')}.svg`), 'utf8');
-  return [...svg.matchAll(/<path [^>]*\bd="([^"]+)"/g)].map((match) => match[1]!);
+  return [...svgOf(code).matchAll(/<path [^>]*\bd="([^"]+)"/g)].map((match) => match[1]!);
+}
+
+/**
+ * Parts that are also correct with fewer strokes: KanjiVG's names for them, how many strokes
+ * the full form has, and which of those may be left out, counted from 1.
+ */
+const SHORTER: [names: string, strokes: number, optional: number[]][] = [
+  ['辶⻌', 4, [1, 2]], // 遜 with one dot
+  ['者', 9, [5]], // 箸 without the dot
+  ['匃匂', 5, [4]], // 葛 as in 渇
+  ['艮', 7, [1, 6, 7]], // 饗 as in 郷
+  ['奥奧', 13, [4]], // 襖 as in 奥
+  ['黃黄', 12, [4]], // 曠 as in 横
+  ['堇菫', 11, [4]], // 槿 as in 謹
+  ['難', 19, [4]], // 灘 as in 難 itself
+  ['艱', 17, [4]],
+  ['僅', 13, [6]], // its 堇 has no name
+  ['嗅', 13, [13]], // with 大 for 犬
+  ['歎', 15, [4]], // as in 嘆
+  ['爭争', 8, [1, 2, 3, 4]], // 瀞 as in 静
+  ['郎', 10, [6]], // 榔 as in 廊
+  ['林', 10, [1, 6]], // 瀝 as in 歴
+  ['隆', 12, [7]], // 窿 as in 隆
+];
+
+/** The strokes of a code point that may be left out, counted from 1. */
+function optionalOf(code: string): number[] {
+  const found = new Set<number>();
+  const open: { name?: string; before: number }[] = [];
+  let count = 0;
+  for (const [tag, name] of svgOf(code).matchAll(/<path |<\/g>|<g (?:[^>]*?kvg:element="([^"]+)")?[^>]*>/g)) {
+    if (tag === '<path ') count++;
+    else if (tag !== '</g>') open.push({ name, before: count });
+    else {
+      const { name, before } = open.pop()!;
+      const part = SHORTER.find(([names, strokes]) => name && names.includes(name) && strokes === count - before);
+      for (const stroke of part?.[2] ?? []) found.add(before + stroke);
+    }
+  }
+  return [...found].sort((a, b) => a - b);
 }
 
 /** "1-3+15" means strokes 1, 2, 3 and 15. */
@@ -127,13 +168,30 @@ function assemble(recipe: string): number[][] {
   });
 }
 
+/** The same for a kanji put together from parts. */
+function optionalIn(recipe: string): number[] {
+  const all = recipe.split(';').flatMap((part) => {
+    const [, code, strokes] = part.split(':') as [string, string, string];
+    if (code === '=') return strokes.split('|').map(() => false);
+    const optional = optionalOf(code);
+    return numbers(strokes).map((number) => optional.includes(number));
+  });
+  return all.flatMap((isOptional, i) => (isOptional ? [i + 1] : []));
+}
+
 const kanji: Record<string, number[][]> = {};
+/** Counted from 0, like the strokes themselves. */
+const optional: Record<string, number[]> = {};
+const addOptional = (character: string, strokes: number[]) => {
+  if (strokes.length) optional[character] = strokes.map((stroke) => stroke - 1);
+};
 for (const name of readdirSync(input).sort()) {
   // Names are code points, such as 0fa45.svg. Skip variants, such as 04e9c-Kaisho.svg.
   const code = /^([0-9a-f]+)\.svg$/.exec(name)?.[1];
   const character = code && String.fromCodePoint(parseInt(code, 16));
   if (!character || !/\p{Script=Han}/u.test(character)) continue;
   kanji[character] = pathsOf(code).map((path) => simplify(flatten(path)));
+  addOptional(character, optionalOf(code));
 }
 const drawn = Object.keys(kanji).length;
 if (!drawn) throw new Error(`No kanji found in ${input}`);
@@ -142,12 +200,15 @@ const dataFolder = new URL('../data/', import.meta.url);
 for (const line of readFileSync(new URL('rare-kanji.txt', dataFolder), 'utf8').trim().split('\n')) {
   const [character, recipe] = line.split('\t') as [string, string];
   if (kanji[character]) console.log(`KanjiVG has ${character} now, so data/rare-kanji.txt doesn't need it.`);
-  else kanji[character] = assemble(recipe);
+  else {
+    kanji[character] = assemble(recipe);
+    addOptional(character, optionalIn(recipe));
+  }
 }
 
 const source =
   'KanjiVG (http://kanjivg.tagaini.net), © Ulrich Apel, CC BY-SA 3.0, simplified. ' +
   'Kanji it lacks were put together from its strokes, following the layouts of GlyphWiki (https://glyphwiki.org).';
-writeFileSync(new URL('kanji.json', dataFolder), JSON.stringify({ source, kanji }));
+writeFileSync(new URL('kanji.json', dataFolder), JSON.stringify({ source, kanji, optional }));
 console.log(`Wrote ${drawn} kanji from KanjiVG and ${Object.keys(kanji).length - drawn} others.`);
 console.log('Now run build-variants and build-classes.');
