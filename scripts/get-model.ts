@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { inflateRawSync } from 'node:zlib';
+import { FEATURES } from '../server/reader.ts';
 import { exposeOutput } from './onnx.ts';
 
 // DaKanji v2.0, MIT, © 2021 CaptainDario. Files of a release can be replaced, so check them.
@@ -36,7 +37,7 @@ const [model, labels] = await Promise.all([download(MODEL), download(LABELS)]);
 const folder = new URL('../data/model/', import.meta.url);
 mkdirSync(folder, { recursive: true });
 // The released model ends in probabilities, rounded too much to compare kanji.
-// Its scores from the step before that are exact.
-writeFileSync(new URL('model.onnx', folder), exposeOutput(model, 'linear_1'));
+// Its scores from the step before that are exact. The step before those is for added kanji.
+writeFileSync(new URL('model.onnx', folder), exposeOutput(exposeOutput(model, 'linear_1'), FEATURES));
 writeFileSync(new URL('labels.txt', folder), labels);
 console.log(`Saved the network in data/model. It knows ${[...labels.toString().trim()].length} characters.`);

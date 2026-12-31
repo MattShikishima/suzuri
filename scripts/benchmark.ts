@@ -1,13 +1,13 @@
 // Measures the grading with real handwriting. Run it before and after changing the grading.
-// Usage: npm run benchmark
-//
-// Before the network, when only shapes were compared, it refused 12.0% of what the
-// learner wrote and 2.4% of the native writer's, and accepted 2.3% of the closest pairs.
+// Usage: npm run benchmark (takes 2 minutes)
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { grade, prepare, prepareVariants, toLine, type KanjiFile, type VariantsFile } from '../server/grade.ts';
-import { loadReader } from '../server/reader.ts';
-import { distance, shape, type Line } from '../server/recognise.ts';
-import { untidy } from '../test/helpers.ts';
+import { availableParallelism } from 'node:os';
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
+import { grade, prepare, prepareVariants, readKanji, toLine, type KanjiFile, type VariantsFile } from '../server/grade.ts';
+import type { Deck } from '../server/questions.ts';
+import { loadReader, type ClassesFile } from '../server/reader.ts';
+import type { Line } from '../server/recognise.ts';
+import { joined, marked, untidy } from '../test/writing.ts';
 
 /** One kanji somebody wrote, and which one it was meant to be. */
 interface Sample {
@@ -22,21 +22,49 @@ interface Refused {
   boxes: number[][][];
 }
 
+/** One box to grade. */
+interface Case {
+  group: string;
+  lines: Line[];
+  /** The kanji that the quiz asks for. */
+  kanji: string;
+  mistake?: string;
+}
+
+interface Result {
+  group: string;
+  kanji: string;
+  accepted: boolean;
+  /** Other kanji that this would also pass as. */
+  others: string[];
+}
+
+function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const group = groups.get(key(item));
+    if (group) group.push(item);
+    else groups.set(key(item), [item]);
+  }
+  return groups;
+}
+
 const dataFolder = new URL('../data/', import.meta.url);
 const load = <T>(name: string) => JSON.parse(readFileSync(new URL(name, dataFolder), 'utf8')) as T;
 const known = prepare(load<KanjiFile>('kanji.json'));
 const variants = prepareVariants(load<VariantsFile>('variants.json'));
-const read = await loadReader(new URL('model/', dataFolder));
-if (!read) throw new Error('Run: npm run get-model');
+const classes = load<ClassesFile>('classes.json');
 
 /**
  * The Tegaki project's recordings: 50 kanji written 5 times each by a learner and
- * by a native writer, and one neat sample of most kanji. They are GPL, so they
- * are downloaded instead of being part of this project.
+ * by a native writer, one neat sample of most kanji, and one of many Chinese
+ * characters, some of which the network never saw. They are GPL, so they are
+ * downloaded instead of being part of this project.
  */
 async function tegaki(): Promise<Record<string, Sample[]>> {
   const saved = new URL('benchmark/tegaki.json', dataFolder);
-  if (existsSync(saved)) return JSON.parse(readFileSync(saved, 'utf8'));
+  const samples: Record<string, Sample[]> = existsSync(saved) ? JSON.parse(readFileSync(saved, 'utf8')) : {};
+  if (samples.chinese) return samples;
   console.log('Downloading samples from the Tegaki project…');
   const get = async (url: string) => {
     const response = await fetch(url);
@@ -56,9 +84,6 @@ async function tegaki(): Promise<Record<string, Sample[]>> {
 
   const listing = await get('https://api.github.com/repos/tegaki/tegaki/git/trees/master?recursive=1');
   const { tree } = (await listing.json()) as { tree: { path: string }[] };
-  const samples: Record<string, Sample[]> = {
-    neat: parse(await raw('tegaki-models/data/train/japanese/handwriting-ja.xml')),
-  };
   for (const writer of ['learner', 'native']) {
     const paths = tree.map(({ path }) => path).filter((path) => path.includes(`/japanese-${writer}1/`) && path.endsWith('.xml'));
     samples[writer] = [];
@@ -66,36 +91,35 @@ async function tegaki(): Promise<Record<string, Sample[]>> {
       for (const xml of await Promise.all(paths.slice(i, i + 10).map(raw))) samples[writer].push(...parse(xml));
     }
   }
+  samples.neat = parse(await raw('tegaki-models/data/train/japanese/handwriting-ja.xml'));
+  samples.chinese = parse(await raw('tegaki-models/data/train/simplified-chinese/handwriting-zh_CN.xml'));
   mkdirSync(new URL('benchmark/', dataFolder), { recursive: true });
   writeFileSync(saved, JSON.stringify(samples));
   return samples;
 }
 
 const REFUSED = 'refused.jsonl';
+const samplesFolder = new URL('samples/', dataFolder);
 const readLines = (file: URL) => readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
 
 /** Your own writing, saved by scripts/collect-samples.ts. */
 function own(): Sample[] {
-  const folder = new URL('samples/', dataFolder);
+  if (!existsSync(samplesFolder)) return [];
+  return readdirSync(samplesFolder)
+    .filter((name) => name.endsWith('.jsonl') && name !== REFUSED)
+    .flatMap((name) => readLines(new URL(name, samplesFolder)) as Sample[]);
+}
+
+/** The kanji that a question asks for in their exact form, each with its mistake. */
+function exactPairs(): [kanji: string, mistake: string][] {
+  const folder = new URL('decks/', dataFolder);
   if (!existsSync(folder)) return [];
   return readdirSync(folder)
-    .filter((name) => name.endsWith('.jsonl') && name !== REFUSED)
-    .flatMap((name) => readLines(new URL(name, folder)) as Sample[]);
-}
-
-/** The rule from before the network: the shape alone, compared with every kanji. */
-function shapeAccepts(lines: Line[], kanji: string): boolean {
-  const drawn = shape(lines);
-  const gap = Math.min(...[kanji, ...(variants.get(kanji) ?? [])].map((k) => (known.has(k) ? distance(drawn, known.get(k)!, Infinity) : Infinity)));
-  let best = gap;
-  for (const model of known.values()) best = Math.min(best, distance(drawn, model, best));
-  return best <= 0.25 && gap <= best * 1.15;
-}
-
-/** Which of these kanji the writing would be accepted as. */
-async function acceptedAs(lines: Line[], answers: string[]): Promise<string[]> {
-  const readings = await read!([lines]);
-  return answers.filter((kanji) => grade([lines], readings, [kanji], known, { variants }).answer);
+    .filter((name) => name.endsWith('.json'))
+    .flatMap((name) => load<Deck>(`decks/${encodeURIComponent(name)}`).questions.flat())
+    .flatMap(({ answers, mistake }) => (mistake ? [...answers[0]!].map((kanji, i) => [kanji, [...mistake][i]!] as const) : []))
+    .filter(([kanji, mistake]) => kanji !== mistake)
+    .map(([kanji, mistake]) => [kanji, mistake]);
 }
 
 /** Kanji that differ in one stroke, or only in its length or place. */
@@ -105,50 +129,120 @@ const PAIRS =
   '紺組 暮墓幕慕 輸輪 率卒 折析 祈折 宜宣 因困囚 幣弊 暫漸 諭論 惜借措 殻穀 壊懐 堀掘 縁緑 錦綿 戍戌戊戎 頃項 ' +
   '傅傳 專尃 欧殴 睛晴 稟凛 粟栗 臘蝋 膺贋 梁粱 籍藉 蹟積 辨辯 遂逐 鍛鍜 隋随 雎睢 飢飯 殼殻 鴬鷲';
 
-const percent = (part: number, whole: number) => `${((100 * part) / whole).toFixed(1)}%`;
-const lookalikes = (kanji: string) =>
-  [...known]
-    .filter(([other]) => other !== kanji && !variants.get(kanji)?.includes(other))
-    .map(([other, model]) => [other, distance(known.get(kanji)!, model, Infinity)] as const)
-    .sort((a, b) => a[1] - b[1])
-    .slice(0, 5)
-    .map(([other]) => other);
+const MISSING = 'without 3 strokes';
+const OLD = '旧字体 asked, 旧字体';
+const NEW = '旧字体 asked, 新字体';
+const LOOKALIKES = 'closest pairs, the other one';
+/** Here the writing is wrong, so it should be refused. */
+const isWrong = (group: string) => group === MISSING || group.startsWith(NEW) || group === LOOKALIKES;
 
-const { neat, ...writers } = await tegaki();
-console.log('writing      kanji  refused  lookalikes accepted');
-for (const [name, all] of Object.entries({ you: own(), ...writers, neat: neat! })) {
-  const samples = all.filter(({ kanji, strokes }) => known.has(kanji) && strokes.length);
-  if (!samples.length) {
-    console.log(`${name.padEnd(12)}  none`);
-    continue;
+async function* cases(): AsyncGenerator<Case> {
+  const { neat, learner, native, chinese } = await tegaki();
+  const writers = { you: own(), learner: learner!, native: native!, neat: neat!, chinese: chinese! };
+  const exact = groupBy(exactPairs(), ([kanji]) => kanji);
+  const mistakes = groupBy(exactPairs(), ([, mistake]) => mistake);
+  let seed = 0;
+  for (const [name, samples] of Object.entries(writers)) {
+    for (const { kanji, strokes } of samples) {
+      seed++;
+      if (!strokes.length) continue;
+      const lines = strokes.map(toLine);
+      for (const [, mistake] of exact.get(kanji) ?? []) yield { group: `${OLD} written`, lines, kanji, mistake };
+      for (const [old] of mistakes.get(kanji) ?? []) yield { group: `${NEW} written`, lines, kanji: old, mistake: kanji };
+      if (!known.has(kanji)) continue;
+      yield { group: name, lines, kanji };
+      if (classes.kanji.includes(kanji)) yield { group: 'never seen by the network', lines, kanji };
+      // A selection is enough here.
+      if (samples.length > 1000 && seed % 5) continue;
+      yield { group: 'strokes joined', lines: joined(lines, seed, 0.6), kanji };
+      yield { group: 'two stray marks', lines: marked(lines, seed, 2), kanji };
+      if (lines.length < 8) continue;
+      const from = seed % (lines.length - 2);
+      yield { group: MISSING, lines: lines.toSpliced(from, 3), kanji };
+    }
   }
-  const refused: string[] = [];
-  let [confused, asked] = [0, 0];
-  const near = new Map<string, string[]>();
-  for (const { kanji, strokes } of samples) {
-    // Finding lookalikes for thousands of kanji would take minutes.
-    if (name !== 'neat' && !near.has(kanji)) near.set(kanji, lookalikes(kanji));
-    const others = near.get(kanji) ?? [];
-    const accepted = await acceptedAs(strokes.map(toLine), [kanji, ...others]);
-    if (!accepted.includes(kanji)) refused.push(kanji);
-    confused += accepted.filter((other) => other !== kanji).length;
-    asked += others.length;
+  for (const kanji of classes.kanji) {
+    yield { group: 'never seen, made untidy', lines: untidy(kanji, kanji.codePointAt(0)!, 4), kanji };
   }
-  console.log(
-    name.padEnd(12),
-    String(samples.length).padStart(5),
-    percent(refused.length, samples.length).padStart(8),
-    (asked ? percent(confused, asked) : '').padStart(20),
-  );
-  if (refused.length) console.log(`  refused: ${refused.join('')}`);
-  if (name === 'you') {
-    const byShape = samples.filter(({ kanji, strokes }) => !shapeAccepts(strokes.map(toLine), kanji));
-    console.log(`  refused before the network: ${percent(byShape.length, samples.length)} ${byShape.map((s) => s.kanji).join('')}`);
+  for (const [kanji, mistake] of exactPairs()) {
+    for (let i = 0; i < 2; i++) {
+      seed++;
+      yield { group: `${OLD} made untidy`, lines: untidy(kanji, seed, 4), kanji, mistake };
+      yield { group: `${NEW} made untidy`, lines: untidy(mistake, seed, 4), kanji, mistake };
+    }
+  }
+  for (const group of PAIRS.split(' ')) {
+    const all = [...group].filter((kanji) => known.has(kanji));
+    for (const written of all) {
+      for (const kanji of all.filter((one) => one !== written && !variants.get(written)?.includes(one))) {
+        for (let i = 1; i <= 4; i++) yield { group: LOOKALIKES, lines: untidy(written, i, 4), kanji };
+      }
+    }
   }
 }
 
-const refusedFile = new URL(`samples/${REFUSED}`, dataFolder);
-if (existsSync(refusedFile)) {
+const readerFor = async () => {
+  const read = await loadReader(new URL('model/', dataFolder), classes);
+  if (!read) throw new Error('Run: npm run get-model');
+  return read;
+};
+
+/** Grade every so many of the cases. */
+async function work({ index, count }: { index: number; count: number }): Promise<Result[]> {
+  const read = await readerFor();
+  const isVariant = (a: string, b: string) => a === b || !!variants.get(a)?.includes(b);
+  const results: Result[] = [];
+  let n = 0;
+  for await (const { group, lines, kanji, mistake } of cases()) {
+    if (n++ % count !== index) continue;
+    const [reading] = await read([lines]);
+    const right = mistake ? [kanji] : [kanji, ...(variants.get(kanji) ?? [])];
+    const accepted = readKanji(lines, reading!, right, known, mistake).accepted.size > 0;
+    const guesses = mistake || isWrong(group) ? [] : reading!.closest(50);
+    const others = [...readKanji(lines, reading!, guesses, known).accepted].filter((other) => !isVariant(other, kanji));
+    results.push({ group, kanji, accepted, others });
+  }
+  return results;
+}
+
+async function main(): Promise<void> {
+  await tegaki();
+  const count = Math.max(1, availableParallelism() - 2);
+  const parts = Array.from({ length: count }, (_, index) => {
+    const worker = new Worker(new URL(import.meta.url), { workerData: { index, count } });
+    return new Promise<Result[]>((resolve, reject) => worker.on('message', resolve).on('error', reject));
+  });
+  const groups = groupBy((await Promise.all(parts)).flat(), ({ group }) => group);
+  const percent = (part: number, whole: number) => `${((100 * part) / whole).toFixed(1)}%`;
+
+  /** The kanji in question, those that came up most first. */
+  const list = (kanji: string[]) =>
+    [...groupBy(kanji, (one) => one)]
+      .sort((a, b) => b[1].length - a[1].length)
+      .map(([one, all]) => one + (all.length > 1 ? all.length : ''))
+      .slice(0, 60)
+      .join(' ');
+  const show = (title: string, wrong: boolean) => {
+    console.log(`\n${title.padEnd(42)} boxes  ${wrong ? 'accepted' : 'refused   other kanji accepted'}`);
+    for (const [group, results] of groups) {
+      if (isWrong(group) !== wrong) continue;
+      const bad = results.filter(({ accepted }) => accepted === wrong);
+      const others = results.reduce((sum, result) => sum + result.others.length, 0);
+      console.log(
+        group.padEnd(42),
+        String(results.length).padStart(5),
+        percent(bad.length, results.length).padStart(9),
+        wrong || group.startsWith(OLD) ? '' : percent(others, results.length).padStart(22),
+      );
+      if (bad.length && group !== MISSING) console.log(`    ${list(bad.map(({ kanji }) => kanji))}`);
+    }
+  };
+  show('Right, so none should be refused:', false);
+  show('Wrong, so none should be accepted:', true);
+
+  const refusedFile = new URL(REFUSED, samplesFolder);
+  if (!existsSync(refusedFile)) return;
+  const read = await readerFor();
   const words = readLines(refusedFile) as Refused[];
   const still: string[] = [];
   for (const { answers, mistake, boxes } of words) {
@@ -156,23 +250,8 @@ if (existsSync(refusedFile)) {
     if (!grade(lines, await read(lines), answers, known, { mistake, variants }).answer) still.push(answers[0]!);
   }
   console.log(`\nonce refused by the quiz: ${words.length - still.length} of ${words.length} accepted now`);
-  if (still.length) console.log(`  still refused: ${still.join('、')}`);
+  if (still.length) console.log(`    still refused: ${still.join('、')}`);
 }
 
-const mixedUp = new Map<string, number>();
-let tries = 0;
-for (const group of PAIRS.split(' ')) {
-  const kanji = [...group].filter((one) => known.has(one));
-  for (const written of kanji) {
-    const others = kanji.filter((one) => one !== written && !variants.get(written)?.includes(one));
-    for (let seed = 1; seed <= 4; seed++) {
-      tries += others.length;
-      for (const answer of await acceptedAs(untidy(written, seed, 4), others)) {
-        mixedUp.set(`${written} for ${answer}`, (mixedUp.get(`${written} for ${answer}`) ?? 0) + 1);
-      }
-    }
-  }
-}
-const count = [...mixedUp.values()].reduce((a, b) => a + b, 0);
-console.log(`\nclosest pairs, made untidy: ${count} of ${tries} accepted (${percent(count, tries)})`);
-console.log(`  ${[...mixedUp].sort((a, b) => b[1] - a[1]).map(([pair, times]) => `${pair} ${times}`).join(', ')}`);
+if (isMainThread) await main();
+else parentPort!.postMessage(await work(workerData));

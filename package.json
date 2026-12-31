@@ -12,6 +12,7 @@
     "samples": "vite build && node scripts/collect-samples.ts",
     "build-kanji": "node scripts/build-kanji.ts",
     "build-variants": "node scripts/build-variants.ts",
+    "build-classes": "node scripts/build-classes.ts",
     "test": "node --test test/*.test.ts",
     "test:e2e": "node --test test/e2e/*.test.ts",
     "import-anki": "node scripts/import-anki.ts",

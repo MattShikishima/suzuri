@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Line } from '../server/recognise.ts';
-import { gradeBoxes, model, untidy, variants } from './helpers.ts';
+import { gradeBoxes, known, model, readBoxes, untidy, variants } from './helpers.ts';
+import { joined, marked } from './writing.ts';
 
 test('ignores stroke order, direction and joined strokes', async () => {
   const strokes = untidy('遅', 7, 2);
@@ -172,6 +173,62 @@ test('accepts 旧字体 and 異体字 for the usual form, and the other way roun
   }
 });
 
+test('takes a 旧字体 whose proportions are more like the 新字体', async () => {
+  // The network calls this 併, which is also closer in shape. But it has the strokes of 倂.
+  const 倂: Line[] = [
+    [[33, 9], [36, 23], [31, 43], [23, 62], [14, 82], [9, 89]],
+    [[32, 59], [31, 73], [31, 86]],
+    [[56, 21], [53, 32]],
+    [[46, 45], [58, 42], [68, 38]],
+    [[60, 43], [57, 72], [53, 83], [46, 95]],
+    [[51, 60], [67, 59]],
+    [[85, 29], [93, 36]],
+    [[78, 47], [96, 47], [99, 48]],
+    [[76, 58], [97, 57]],
+    [[90, 55], [89, 93], [90, 98]],
+  ];
+  assert.equal((await gradeBoxes([倂], ['倂'], { mistake: '併' })).answer, '倂');
+  assert.equal((await gradeBoxes([倂], ['併'], { variants })).answer, '併');
+  // Two marks where the pen slipped don't make it wrong either.
+  for (const [old, modern] of [['倂', '併'], ['溫', '温'], ['閒', '間'], ['旣', '既']] as const) {
+    for (let seed = 1; seed <= 5; seed++) {
+      const lines = marked(untidy(old, seed, 3), seed, 2);
+      assert.equal((await gradeBoxes([lines], [old], { mistake: modern })).answer, old, `${old} ${seed}`);
+      const result = await gradeBoxes([untidy(modern, seed, 3)], [old], { mistake: modern });
+      assert.deepEqual(result, { answer: null, readAs: modern }, `${modern} for ${old} ${seed}`);
+    }
+  }
+});
+
+test('does not take a kanji for one with another part', async () => {
+  // The network finds 萢 likely too, and its shape is even closer than that of 范.
+  const 范: Line[] = [
+    [[9, 37], [27, 29], [56, 22], [84, 19], [95, 18]],
+    [[36, 15], [34, 20], [35, 31]],
+    [[59, 13], [62, 15], [55, 30]],
+    [[26, 53], [31, 57], [31, 59]],
+    [[23, 67], [27, 73]],
+    [[32, 86], [25, 95], [22, 94], [23, 91]],
+    [[50, 61], [53, 54], [64, 48], [66, 62], [61, 73], [55, 71]],
+    [[48, 62], [46, 76], [44, 92], [50, 99], [64, 98], [80, 91], [91, 80], [90, 76]],
+  ];
+  assert.deepEqual(await gradeBoxes([范], ['萢'], { variants }), { answer: null, readAs: '范' });
+  assert.equal((await gradeBoxes([范], ['范'], { variants })).answer, '范');
+});
+
+test('does not take a kanji without one of its parts, unless strokes are joined', async () => {
+  const strokes = untidy('総', 2, 2);
+  assert.equal((await gradeBoxes([strokes], ['総'])).answer, '総');
+  assert.equal((await gradeBoxes([strokes.slice(0, -4)], ['総'])).answer, null, 'without 心');
+  assert.equal((await gradeBoxes([[...strokes.slice(0, -5), strokes.slice(-5).flat()]], ['総'])).answer, '総');
+  for (const kanji of '近漢温滅開閱') {
+    for (let seed = 1; seed <= 5; seed++) {
+      const lines = joined(untidy(kanji, seed, 3), seed, 0.9);
+      assert.equal((await gradeBoxes([lines], [kanji])).answer, kanji, `${kanji} ${seed} in ${lines.length} strokes`);
+    }
+  }
+});
+
 test('still asks for the exact form where that is the point', async () => {
   for (const written of ['亜', '亞']) {
     const result = await gradeBoxes([untidy(written, 3, 3)], ['亞'], { mistake: '亜', variants });
@@ -237,14 +294,22 @@ test('is quick about endless scribbles', async () => {
   assert.ok(performance.now() - start < 1000);
 });
 
-test('reads kanji the network does not know', async () => {
-  // It takes 簞 for 篳 and 搔 for 掻, whatever the writing is like.
-  for (const kanji of '簞搔頰鷗囊') {
-    assert.equal((await gradeBoxes([untidy(kanji, 3, 3)], [kanji])).answer, kanji);
+test('reads kanji the network never saw', async () => {
+  // KanjiVG lacks the ones in the second half.
+  for (const kanji of '簞搔頰鷗囊祛姬劄𩸽鴲') {
+    for (let seed = 1; seed <= 3; seed++) {
+      assert.equal((await gradeBoxes([untidy(kanji, seed, 3)], [kanji])).answer, kanji, `${kanji} ${seed}`);
+    }
   }
-  for (const [answer, written] of [['簞', '篳'], ['搔', '播'], ['囊', '嚢']] as const) {
+  for (const [answer, written] of [['簞', '篳'], ['搔', '播'], ['杌', '机'], ['机', '杌'], ['祛', '法']] as const) {
     assert.equal((await gradeBoxes([untidy(written, 3, 2)], [answer])).answer, null, `${written} for ${answer}`);
   }
+});
+
+test('knows a score for every kanji that has strokes', async () => {
+  const [reading] = await readBoxes([model('一')]);
+  const missing = [...known.keys()].filter((kanji) => reading!.score(kanji) === undefined);
+  assert.deepEqual(missing, [], 'Run: npm run build-classes');
 });
 
 test('never refuses a kanji by naming it', async () => {

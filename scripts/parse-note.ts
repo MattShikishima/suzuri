@@ -72,7 +72,7 @@ function parseYoji(field: Field): Question[] {
  * handwriting the two can't be told apart reliably.
  */
 const TOO_SIMILAR = new Set(
-  '奥黄横殻穀巻圏黒墨舎舗騒盗凛隷冊鋭悦税脱尚益悔海梅侮敏毎繁寛漢嘆難謹勤器虚虜戸戻涙殺' +
+  '奥黄横殻穀巻圏黒墨舎舗騒盗凛隷冊鋭悦税脱説閲絶姫尚益悔海梅侮敏毎繁寛漢嘆難謹勤器虚虜戸戻涙殺' +
     '煮者著暑署緒諸猪渚都塚琢臭突類渉歩頻賓晴清精青靖徴懲徳隆晩勉免卑碑欄蘭練錬暦歴廊朗郎内致',
 );
 

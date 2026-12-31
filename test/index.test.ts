@@ -20,7 +20,7 @@ function copyProject(t: TestContext): string {
     cpSync(join(project, name), join(folder, name), { recursive: true });
   }
   for (const name of ['data/decks', 'dist']) mkdirSync(join(folder, name), { recursive: true });
-  for (const name of ['node_modules', 'data/kanji.json', 'data/variants.json', 'data/model']) {
+  for (const name of ['node_modules', 'data/kanji.json', 'data/variants.json', 'data/classes.json', 'data/model']) {
     symlinkSync(join(project, name), join(folder, name));
   }
   writeFileSync(join(folder, 'dist/index.html'), 'page');

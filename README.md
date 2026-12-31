@@ -32,10 +32,11 @@ You can write with a mouse, a pen or a finger. While a pen is around, touches do
 write, so your palm can rest on the screen. The other end of the pen erases whole
 strokes. On a phone, one box is large, and you touch a small one to switch to it.
 
-Grading is lenient: it ignores stroke order, stroke count and direction, and
-accepts 々 for a repeated kanji. 旧字体 and 異体字 count as the same kanji, except in
-the 旧字体 deck, where writing that is closer to the 新字体 is wrong. After a hint,
-copying only the strokes it showed is not enough.
+Grading is lenient: it ignores stroke order and direction, and accepts joined strokes
+and 々 for a repeated kanji. The number of strokes only counts between two kanji that
+the writing could be, such as 范 and 萢, or if a part seems to be missing. 旧字体 and
+異体字 count as the same kanji, except in the 旧字体 deck, where writing that is closer to
+the 新字体 is wrong. After a hint, copying only the strokes it showed is not enough.
 
 ## Files
 
@@ -206,11 +207,15 @@ one: use `.env.dev` in step 3, and change the URL mapping of the second app.
 
 ## License
 
-[MIT](LICENSE), except for two files in `data`, which keep the licenses of their
+[MIT](LICENSE), except for the files in `data`, which keep the licenses of their
 sources:
 
 - `kanji.json` is a simplified copy of [KanjiVG](http://kanjivg.tagaini.net),
   © Ulrich Apel, under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
+  The kanji that KanjiVG lacks were put together from its strokes, moved and scaled to
+  follow the layouts of [GlyphWiki](https://glyphwiki.org). `rare-kanji.txt` says how.
+  Neither project has checked them. That file and `classes.json`, which is made from
+  these strokes, are under the same license.
 - `variants.json` is an edited extract of
   [KANJIDIC2](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project), the property
   of the [Electronic Dictionary Research and Development Group](https://www.edrdg.org),
@@ -227,12 +232,16 @@ Neither the network nor the recordings for the benchmark are part of this projec
 ## Handwriting recognition
 
 An answer counts if the network finds it about as likely as its best guess, and if
-no other likely kanji has a shape that is much closer to the writing. The network
-doesn't know 々 and a few hundred rare kanji. For those, only the shape decides.
+no other likely kanji has a shape that is much closer to the writing, or a number of
+strokes that fits it much better.
+
+The network knows the 6,355 kanji of JIS X 0208. `data/classes.json` adds the others in
+`data/kanji.json`, and 々: `npm run build-classes` works out from their strokes what the
+network would have learnt for them. Run it after changing `kanji.json`.
 
 `npm run benchmark` measures this with real handwriting, from the
-[Tegaki project](https://github.com/tegaki/tegaki) and from you. Run it before and
-after changing the grading. To add your own writing, run `npm run samples` and copy
+[Tegaki project](https://github.com/tegaki/tegaki) and from you, also with strokes
+joined, added or left out. Run it before and after changing the grading. To add your own writing, run `npm run samples` and copy
 the kanji it shows. They are saved in `data/samples`, which git ignores.
 
 Answers that got the point through 合ってるはず are test cases too, and the benchmark
@@ -249,6 +258,11 @@ To rebuild it from the newest source:
 
     git clone --depth 1 https://github.com/KanjiVG/kanjivg
     npm run build-kanji -- kanjivg/kanji
+
+This also adds the kanji in `data/rare-kanji.txt`, which KanjiVG lacks. Each line names
+the parts of a kanji, the strokes of other kanji to use for them, and where they go. If
+an import skips questions with no stroke data, add lines for those kanji, look at the
+result, and run `build-kanji`, `build-variants` and `build-classes`, in that order.
 
 ## Variants
 

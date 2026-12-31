@@ -7,7 +7,7 @@ import type { FlatStroke } from '../shared/protocol.ts';
 import { Bot, DEFAULTS, formatResults, identify } from './discord.ts';
 import { grade, prepare, prepareVariants, toLines, type KanjiFile, type VariantsFile } from './grade.ts';
 import type { Deck, Question } from './questions.ts';
-import { loadReader } from './reader.ts';
+import { loadReader, type ClassesFile } from './reader.ts';
 import { startWeb } from './web.ts';
 
 const local = process.argv.includes('--local');
@@ -44,8 +44,10 @@ const localDeck = process.argv[3] ?? deckNames[0]!;
 if (local && !byName.has(localDeck)) fail(`There is no deck "${localDeck}". Choose from: ${deckNames.join(', ')}`);
 const known = prepare(file);
 const read =
-  (await loadReader(new URL('../data/model/', import.meta.url))) ??
-  fail('The network that reads handwriting is missing. Run: npm run get-model');
+  (await loadReader(
+    new URL('../data/model/', import.meta.url),
+    load<ClassesFile>('classes.json', 'Run: npm run build-classes'),
+  )) ?? fail('The network that reads handwriting is missing or too old. Run: npm run get-model');
 const variants = prepareVariants(load<VariantsFile>('variants.json', 'See "Variants" in README.md.'));
 
 const env = {
