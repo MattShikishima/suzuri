@@ -1,14 +1,15 @@
 // The quiz server. With --local it runs without Discord, for testing.
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import type { FlatStroke } from '../shared/protocol.ts';
+import { Backups } from './backups.ts';
 import { Bot, DEFAULTS, formatResults, identify } from './discord.ts';
 import { grade, prepare, prepareVariants, toLines, type KanjiFile, type VariantsFile } from './grade.ts';
 import { mixesOf } from './mixes.ts';
-import type { Deck, Question } from './questions.ts';
+import type { Deck } from './questions.ts';
 import { loadReader, type ClassesFile } from './reader.ts';
+import { ANSWERS, LOCAL_KEY, Store, WRITING } from './store.ts';
 import { startWeb } from './web.ts';
 
 const local = process.argv.includes('--local');
@@ -57,9 +58,15 @@ const env = {
   clientId: process.env.VITE_DISCORD_CLIENT_ID ?? '',
   clientSecret: process.env.DISCORD_CLIENT_SECRET ?? '',
   token: process.env.DISCORD_TOKEN ?? '',
+  storeKey: process.env.STORE_KEY ?? '',
 };
 if (!local) {
-  const names = { clientId: 'VITE_DISCORD_CLIENT_ID', clientSecret: 'DISCORD_CLIENT_SECRET', token: 'DISCORD_TOKEN' };
+  const names = {
+    clientId: 'VITE_DISCORD_CLIENT_ID',
+    clientSecret: 'DISCORD_CLIENT_SECRET',
+    token: 'DISCORD_TOKEN',
+    storeKey: 'STORE_KEY',
+  };
   const missing = Object.entries(names).filter(([key]) => !env[key as keyof typeof env]);
   if (missing.length) fail(`Missing from .env: ${missing.map(([, name]) => name).join(', ')}. See .env.example.`);
 }
@@ -70,27 +77,53 @@ const version = existsSync(versionFile) ? readFileSync(versionFile, 'utf8').trim
 /** systemd names a folder that stays when a new release comes. */
 const lasting = process.env.STATE_DIRECTORY || fileURLToPath(new URL('../data', import.meta.url));
 
-/** Keep writing that was wrongly refused, for scripts/benchmark.ts. */
-function saveRefused({ answers, mistake }: Question, boxes: FlatStroke[][]): void {
+/** Guests are somebody else each time, so they get a file of their own. */
+const storeFile = join(lasting, local ? 'local.db' : 'suzuri.db');
+
+function openStore(path: string): Store {
+  // Nobody can use /mydata there, and saved writing is for testing the grading.
+  return local ? new Store(path, LOCAL_KEY, WRITING) : new Store(path, env.storeKey, ANSWERS);
+}
+
+function openBackups(): Backups {
   try {
-    const folder = join(lasting, 'samples');
-    mkdirSync(folder, { recursive: true });
-    appendFileSync(join(folder, 'refused.jsonl'), `${JSON.stringify({ answers, mistake, boxes })}\n`);
+    return new Backups(openStore(storeFile), join(lasting, 'backups'), openStore);
   } catch (error) {
-    console.error('Could not save the refused writing:', error);
+    // Every answer would be lost without anyone noticing, so don't start.
+    fail(`Could not open ${storeFile}: ${(error as Error).message}. See "What is saved" in README.md.`);
   }
+}
+const backups = openBackups();
+
+/** What can't be saved must not disturb a quiz. */
+function attempt(what: string, save: () => void): void {
+  try {
+    save();
+  } catch (error) {
+    console.error(`Could not ${what}:`, error);
+  }
+}
+
+if (!local) {
+  const backUp = () => attempt('back up what is saved', () => backups.daily());
+  backUp();
+  setInterval(backUp, 60 * 60_000).unref();
 }
 
 const bot = local
   ? null
-  : new Bot(names, {
-      current: (channelId) => web.current(channelId),
-      choose: (channelId, settings, by) => web.choose(channelId, settings, by),
-    });
+  : new Bot(names, { current: (...place) => web.current(...place), choose: (...choice) => web.choose(...choice) }, backups);
 const web = startWeb({
   site: fileURLToPath(new URL('../dist', import.meta.url)),
   names,
   usual,
+  // A deck may be gone since then.
+  chosen: new Map(
+    [...backups.store.channels].map(([channelId, settings]) => {
+      return [channelId, names.includes(settings.deck) ? settings : { ...settings, deck: usual.deck }];
+    }),
+  ),
+  onChosen: (channelId, settings) => attempt('save the settings', () => backups.store.saveChannel(channelId, settings)),
   decks: (name) => decksOf.get(name)!,
   read: (boxes) => read(toLines(boxes)),
   grade: (boxes, readings, { answers, mistake }, shown) =>
@@ -98,10 +131,7 @@ const web = startWeb({
   strokes: (kanji) => file.kanji[kanji] ?? [],
   identify: (code, instanceId) => identify(env, code, instanceId),
   allowGuests: local,
-  onGranted: (id, question, boxes) => {
-    // Never anyone else's, as no privacy page tells them about it yet.
-    if (local || id === process.env.SAVE_SAMPLES_OF) saveRefused(question, boxes);
-  },
+  onAnswers: (guildId, answers) => attempt('save the answers', () => backups.store.save(guildId, answers)),
   onOver: async (channelId, summary) => {
     if (bot && channelId) await bot.postResults(channelId, summary);
     else console.log(formatResults(summary));
@@ -123,6 +153,7 @@ async function stop(): Promise<void> {
   await web.stop(20_000);
   // Discord may never answer if the network is down.
   await Promise.race([bot?.stop(), sleep(3000)]);
+  await backups.changing;
   process.exit(0);
 }
 process.on('SIGTERM', stop).on('SIGINT', stop);

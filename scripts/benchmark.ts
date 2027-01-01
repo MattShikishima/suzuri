@@ -2,6 +2,7 @@
 // Usage: npm run benchmark (takes 2 minutes)
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import {
   grade,
@@ -16,19 +17,13 @@ import {
 import type { Deck } from '../server/questions.ts';
 import { loadReader, type ClassesFile } from '../server/reader.ts';
 import type { Line } from '../server/recognise.ts';
+import { ANSWERS, LOCAL_KEY, type Refused, Store } from '../server/store.ts';
 import { joined, marked, untidy } from '../test/writing.ts';
 
 /** One kanji somebody wrote, and which one it was meant to be. */
 interface Sample {
   kanji: string;
   strokes: number[][];
-}
-
-/** A word that the quiz refused, until the player got the point after all. */
-interface Refused {
-  answers: string[];
-  mistake?: string;
-  boxes: number[][][];
 }
 
 /** One box to grade. */
@@ -109,7 +104,6 @@ async function tegaki(): Promise<Record<string, Sample[]>> {
   return samples;
 }
 
-const REFUSED = 'refused.jsonl';
 const samplesFolder = new URL('samples/', dataFolder);
 const readLines = (file: URL) => readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
 
@@ -117,8 +111,21 @@ const readLines = (file: URL) => readFileSync(file, 'utf8').split('\n').filter(B
 function own(): Sample[] {
   if (!existsSync(samplesFolder)) return [];
   return readdirSync(samplesFolder)
-    .filter((name) => name.endsWith('.jsonl') && name !== REFUSED)
+    .filter((name) => name.endsWith('.jsonl'))
     .flatMap((name) => readLines(new URL(name, samplesFolder)) as Sample[]);
+}
+
+/** Writing that the quiz refused until the player got the point after all: from `npm run dev`, and from the server's last backup. */
+function refused(): Refused[] {
+  const files = { 'local.db': LOCAL_KEY, 'backup.db': process.env.STORE_KEY ?? '' };
+  return Object.entries(files).flatMap(([name, key]) => {
+    const file = new URL(name, dataFolder);
+    if (!existsSync(file)) return [];
+    const store = new Store(fileURLToPath(file), key, ANSWERS, true);
+    const words = store.refused;
+    store.close();
+    return words;
+  });
 }
 
 /** The kanji that a question asks for in their exact form, each with its mistake. */
@@ -264,10 +271,9 @@ async function main(): Promise<void> {
     if (noted.length && group !== ONE_MISSING) console.log(`    ${list(noted.map(({ kanji }) => kanji))}`);
   }
 
-  const refusedFile = new URL(REFUSED, samplesFolder);
-  if (!existsSync(refusedFile)) return;
+  const words = refused();
+  if (!words.length) return;
   const read = await readerFor();
-  const words = readLines(refusedFile) as Refused[];
   const still: string[] = [];
   for (const { answers, mistake, boxes } of words) {
     const lines = boxes.map((box) => box.map(toLine));

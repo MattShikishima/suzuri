@@ -48,7 +48,9 @@ const { server } = startWeb({
   strokes: (kanji) => strokes[kanji] ?? [],
   identify: async () => Promise.reject(new Error('This runs without Discord')),
   allowGuests: true,
-  onGranted: () => {},
+  chosen: new Map(),
+  onChosen: () => {},
+  onAnswers: () => {},
   onOver: async () => console.log(`${written.size} kanji are saved in data/samples. Thank you!`),
   health: () => ({ version: 'dev', bot: null }),
 });

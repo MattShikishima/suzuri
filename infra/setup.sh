@@ -41,7 +41,8 @@ install -d -o admin -g admin /srv/suzuri /srv/suzuri/releases
 install -d -m 700 /etc/suzuri
 
 # Services. The quiz itself starts with the first "npm run deploy".
-install -D -m 644 <(printf '[Journal]\nSystemMaxUse=500M\n') /etc/systemd/journald.conf.d/suzuri.conf
+# The log may have IDs in Discord's own error messages, so it doesn't stay forever.
+install -D -m 644 <(printf '[Journal]\nSystemMaxUse=500M\nMaxRetentionSec=1month\n') /etc/systemd/journald.conf.d/suzuri.conf
 install -D -m 644 <(printf '[Service]\nEnvironment=SUZURI_HOST=%s\n' "$host") /etc/systemd/system/caddy.service.d/suzuri.conf
 install -m 644 suzuri.service suzuri-daily.service suzuri-daily.timer /etc/systemd/system
 install -m 755 daily.sh /usr/local/sbin/suzuri-daily

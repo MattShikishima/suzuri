@@ -1,8 +1,9 @@
 {
 	log {
 		format filter {
-			# Failed requests are logged. That must not include who made them, and Discord
-			# may pass on a player's address in a header.
+			# Failed requests are logged. That must not include who made them. Discord may pass
+			# on a player's address in a header, and the ID of their channel in the path.
+			request>uri delete
 			request>remote_ip delete
 			request>remote_port delete
 			request>client_ip delete

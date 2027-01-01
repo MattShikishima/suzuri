@@ -27,10 +27,12 @@ async function startAll(t: TestContext, options: Partial<WebOptions> = {}) {
     strokes: () => [],
     identify: async (code) => {
       if (code !== 'good') throw new Error('bad code');
-      return { id: '1', name: 'Aki', room: 'r', channelId: 'c' };
+      return { id: '1', name: 'Aki', room: 'r', channelId: 'c', guildId: 'g' };
     },
     allowGuests: false,
-    onGranted: () => {},
+    chosen: new Map(),
+    onChosen: () => {},
+    onAnswers: () => {},
     onOver: async () => {},
     health: () => ({ version: 'v1', bot: true }),
     ...options,
@@ -105,13 +107,13 @@ const rules = (deck: string) => ({ deck, points: 5, seconds: 60 });
 
 test('passes the settings of a channel on to its quiz', async (t) => {
   const { port, current, choose } = await startAll(t, {
-    identify: async (channel) => ({ id: '1', name: 'Aki', room: channel, channelId: channel }),
+    identify: async (channel) => ({ id: '1', name: 'Aki', room: channel, channelId: channel, guildId: 'g' }),
   });
   assert.equal(current('c'), null);
   const [player, elsewhere] = [await connect(t, port), await connect(t, port)];
   player.send({ type: 'join', code: 'c', instanceId: 'i' });
   await player.wait('welcome');
-  assert.equal(choose('c', rules('国字'), 'x'), null);
+  assert.equal(choose('c', rules('国字'), 'x', 'g'), null);
   await player.wait('game', ({ game }) => game.phase === 'lobby' && game.settings.deck === '国字');
   elsewhere.send({ type: 'join', code: 'd', instanceId: 'i' });
   assert.equal((await elsewhere.wait('game')).game.settings.deck, '諺', 'another channel');
@@ -121,18 +123,51 @@ test('passes the settings of a channel on to its quiz', async (t) => {
   assert.equal(current('c')?.deck, '国字');
   player.send({ type: 'give up', number: 1 });
   await player.wait('game', ({ game }) => game.phase === 'reveal');
-  assert.equal(choose('d', rules('対類'), '1'), null);
+  assert.equal(choose('d', rules('対類'), '1', 'g'), null);
   await elsewhere.wait('game', ({ game }) => game.settings.deck === '対類');
   assert.equal(player.received.some((m) => m.type === 'game' && !!m.game.next), false, 'chosen elsewhere');
-  assert.equal(choose('c', rules('対類'), 'x')?.deck, '国字');
+  assert.equal(choose('c', rules('対類'), 'x', 'g')?.deck, '国字');
   await player.wait('game', ({ game }) => game.next?.deck === '対類');
   assert.equal(current('c')?.deck, '国字', 'still the one that is being played');
-  assert.equal(choose('c', rules('対類'), '1'), null);
+  assert.equal(choose('c', rules('対類'), '1', 'g'), null);
   await player.wait('game', ({ game }) => game.phase === 'over' && game.settings.deck === '対類');
 });
 
+test('remembers what was chosen in a channel, but not in direct messages', async (t) => {
+  const saved: unknown[] = [];
+  const { port, choose } = await startAll(t, {
+    chosen: new Map([['c', rules('国字')]]),
+    onChosen: (...choice) => saved.push(choice),
+    identify: async (code) => ({ id: '1', name: 'Aki', room: code, channelId: code, guildId: code === 'c' ? 'g' : null }),
+  });
+  const [inServer, direct] = [await connect(t, port), await connect(t, port)];
+  inServer.send({ type: 'join', code: 'c', instanceId: 'i' });
+  direct.send({ type: 'join', code: 'd', instanceId: 'i' });
+  assert.equal((await inServer.wait('game')).game.settings.deck, '国字');
+  assert.equal((await direct.wait('game')).game.settings.deck, '諺');
+
+  for (const player of [inServer, direct]) player.send({ type: 'choose', settings: { points: 7 } });
+  for (const player of [inServer, direct]) await player.wait('game', ({ game }) => game.settings.points === 7);
+  choose('d', rules('対類'), '1', null);
+  await direct.wait('game', ({ game }) => game.settings.deck === '対類');
+  choose('e', rules('対類'), '1', 'g');
+  assert.deepEqual(saved, [['c', { ...rules('国字'), points: 7 }], ['e', rules('対類')]]);
+});
+
+test('says in which server somebody answered', async (t) => {
+  const answered: unknown[] = [];
+  const port = await start(t, { onAnswers: (guildId, [answer]) => answered.push([guildId, answer!.player, answer!.outcome]) });
+  const player = await connect(t, port);
+  player.send({ type: 'join', code: 'good', instanceId: 'i' });
+  await player.wait('welcome');
+  player.send({ type: 'start' });
+  player.send({ type: 'give up', number: 1 });
+  await player.wait('game', ({ game }) => game.phase === 'reveal');
+  assert.deepEqual(answered, [['g', '1', 'gave up']]);
+});
+
 test('lets everyone in the canvas choose the next quiz, but only from what there is', async (t) => {
-  const { port, current } = await startAll(t, { identify: async (id) => ({ id, name: id, room: 'r', channelId: 'c' }) });
+  const { port, current } = await startAll(t, { identify: async (id) => ({ id, name: id, room: 'r', channelId: 'c', guildId: 'g' }) });
   const [aki, ben] = [await connect(t, port), await connect(t, port)];
   for (const [player, code] of [[aki, 'aki'], [ben, 'ben']] as const) player.send({ type: 'join', code, instanceId: 'i' });
   assert.deepEqual((await aki.wait('welcome')).decks, ['諺', '国字', '対類']);
@@ -325,7 +360,7 @@ test('waits for unsent writing from everyone once the time is up', { timeout: 10
   let ids = 0;
   const port = await start(t, {
     usual: { deck: '諺', points: 5, seconds: -9.95 },
-    identify: async () => ({ id: String(++ids), name: `Player ${ids}`, room: 'r', channelId: 'c' }),
+    identify: async () => ({ id: String(++ids), name: `Player ${ids}`, room: 'r', channelId: 'c', guildId: 'g' }),
     grade: (boxes) => ({ answer: boxes[0]![0]![0] === 1 ? '匕首' : null, readAs: '匕' }),
   });
   const enter = async () => {
@@ -411,7 +446,7 @@ test('does not grade the same writing again when the time is up', { timeout: 10_
 test('names the quiz that is being played, not one that everyone has left', async (t) => {
   let room = 'r';
   const { port, current, choose } = await startAll(t, {
-    identify: async () => ({ id: '1', name: 'Aki', room, channelId: 'c' }),
+    identify: async () => ({ id: '1', name: 'Aki', room, channelId: 'c', guildId: 'g' }),
   });
   const play = async () => {
     const player = await connect(t, port);
@@ -425,7 +460,7 @@ test('names the quiz that is being played, not one that everyone has left', asyn
   old.socket.terminate();
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(current('c')?.deck, '諺', 'somebody may come back');
-  choose('c', rules('国字'), 'x');
+  choose('c', rules('国字'), 'x', 'g');
   room = 's';
   await play();
   assert.equal(current('c')?.deck, '国字');
@@ -447,10 +482,12 @@ test('lets a player go on after the network fails', async (t) => {
 });
 
 test('passes on a request for the point, and the agreement', async (t) => {
-  const granted: unknown[] = [];
+  const answered: unknown[] = [];
   const port = await start(t, {
     allowGuests: true,
-    onGranted: (id, { answers }, boxes) => granted.push({ id, answers, boxes }),
+    onAnswers: (guildId, answers) => {
+      answered.push(...answers.map(({ player, outcome, boxes }) => [guildId, player, outcome, boxes]));
+    },
   });
   const [aki, ben] = [await connect(t, port), await connect(t, port)];
   aki.send({ type: 'guest', name: 'Aki' });
@@ -473,13 +510,13 @@ test('passes on a request for the point, and the agreement', async (t) => {
   for (const player of [aki, ben]) {
     await player.wait('game', (message) => message.game.players.some(({ id, score }) => id === you && score === 1));
   }
-  assert.deepEqual(granted, [{ id: you, answers: ['匕首'], boxes }]);
+  assert.deepEqual(answered.slice(1), [[null, 'guest-2', 'gave up', undefined], [null, you, 'appealed', boxes]]);
 });
 
 test('sends a hint to every device of the player who asked, and to nobody else', async (t) => {
   const strokes = [[0, 0, 109, 109], [1, 1, 2, 2], [3, 3, 4, 4]];
   const port = await start(t, {
-    identify: async (code) => ({ id: code, name: code, room: 'r', channelId: 'c' }),
+    identify: async (code) => ({ id: code, name: code, room: 'r', channelId: 'c', guildId: 'g' }),
     strokes: () => strokes,
   });
   const [aki, tablet, ben] = [await connect(t, port), await connect(t, port), await connect(t, port)];
@@ -522,7 +559,7 @@ test('stops once the scores are posted, and lets nobody start or join meanwhile'
     grade: () => ({ answer: '匕首', readAs: '匕首' }),
     identify: async (code) => {
       if (code === 'slow') await new Promise<void>((resolve) => (logIn = resolve));
-      return { id: code, name: code, room: 'r', channelId: 'c' };
+      return { id: code, name: code, room: 'r', channelId: 'c', guildId: 'g' };
     },
   });
   const [aki, ben, late] = [await connect(t, port), await connect(t, port), await connect(t, port)];

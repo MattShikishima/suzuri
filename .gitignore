@@ -9,3 +9,6 @@ data/model
 data/benchmark
 # Handwriting, kept to test the grading.
 data/samples
+# What the quiz remembers about its players.
+data/*.db*
+data/backups

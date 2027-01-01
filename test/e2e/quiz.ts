@@ -221,9 +221,11 @@ export async function startQuiz(t: TestContext, { deck = DECK, points = 2, secon
       grade: (boxes, readings, { answers, mistake }, shown) =>
         grade(toLines(boxes), readings, answers, known, { mistake, variants, shown: toLines(shown) }),
       strokes: (character) => kanji[character] ?? [],
-      identify: async (code) => ({ id: code, name: code, room: 'i', channelId: 'c' }),
+      identify: async (code) => ({ id: code, name: code, room: 'i', channelId: 'c', guildId: 'g' }),
       allowGuests: !discord,
-      onGranted: () => {},
+      chosen: new Map(),
+      onChosen: () => {},
+      onAnswers: () => {},
       onOver: async (_, summary) => void results.push(summary),
       health: () => ({ version: 'test', bot: null }),
     });
@@ -267,6 +269,6 @@ export async function startQuiz(t: TestContext, { deck = DECK, points = 2, secon
     return player;
   }
   /** As if someone had used /kakitori. */
-  const choose = (deck: string, by: string) => web.choose('c', { ...usual, deck }, by);
+  const choose = (deck: string, by: string) => web.choose('c', { ...usual, deck }, by, 'g');
   return { open, restart, choose, results, problems };
 }

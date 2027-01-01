@@ -25,6 +25,8 @@ import {
   MOST_TO_WIN,
 } from '../shared/protocol.ts';
 import type { Summary } from './game.ts';
+import type { Backups } from './backups.ts';
+import { answerMyData, myDataCommand } from './mydata.ts';
 import type { Identity, Quizzes } from './web.ts';
 
 const API = 'https://discord.com/api/v10';
@@ -45,7 +47,8 @@ export interface Credentials {
 
 async function api<T>(path: string, init: RequestInit): Promise<T> {
   const response = await fetch(`${API}${path}`, init);
-  if (!response.ok) throw new Error(`Discord ${path.split('?')[0]}: HTTP ${response.status}`);
+  // The rest of a longer path can have the ID of a channel, which the log must not keep.
+  if (!response.ok) throw new Error(`Discord ${path.split('/', 4).join('/')}: HTTP ${response.status}`);
   return (await response.json()) as T;
 }
 
@@ -76,7 +79,7 @@ export async function identify(
   // Someone who has only just opened the canvas may not be listed yet.
   for (let attempt = 1; ; attempt++) {
     try {
-      const { users, location } = await api<{ users: string[]; location: { channel_id: string } }>(
+      const { users, location } = await api<{ users: string[]; location: { channel_id: string; guild_id?: string | null } }>(
         `/applications/${clientId}/activity-instances/${encodeURIComponent(instanceId)}`,
         { headers: { authorization: `Bot ${token}` } },
       );
@@ -86,6 +89,7 @@ export async function identify(
         name: user.global_name ?? user.username,
         room: instanceId,
         channelId: location.channel_id,
+        guildId: location.guild_id ?? null,
       };
     } catch (error) {
       if (attempt === 3) throw error;
@@ -176,23 +180,24 @@ const buildCommand = (decks: readonly string[]) =>
 export class Bot {
   readonly #decks: readonly string[];
   readonly #quizzes: Quizzes;
+  readonly #backups: Backups;
   readonly #client = new Client({ intents: [GatewayIntentBits.Guilds] });
   /** Recent commands and button presses by channel, newest first. */
   readonly #recent = new Map<string, Answered[]>();
 
   /** `decks` are the names to choose from. The first is the usual one. */
-  constructor(decks: readonly string[], quizzes: Quizzes) {
+  constructor(decks: readonly string[], quizzes: Quizzes, backups: Backups) {
     this.#decks = decks;
     this.#quizzes = quizzes;
-    const command = buildCommand(decks);
+    this.#backups = backups;
     this.#client.once(Events.ClientReady, async (ready) => {
-      // create() adds or updates this one command. set() would replace the whole
-      // list, including the "Launch" command Discord makes for Activities.
+      // create() adds or updates one command. set() would replace the whole list,
+      // including the "Launch" command Discord makes for Activities.
       try {
-        await ready.application.commands.create(command);
-        console.log(`Logged in as ${ready.user.tag}. /kakitori is registered.`);
+        for (const command of [buildCommand(decks), myDataCommand]) await ready.application.commands.create(command);
+        console.log(`Logged in as ${ready.user.tag}. The commands are registered.`);
       } catch (error) {
-        console.error('Could not update /kakitori, so it stays as it was:', error);
+        console.error('Could not update the commands, so they stay as they were:', error);
       }
     });
     // Without this, a lost connection would end the process. It reconnects by itself.
@@ -233,7 +238,7 @@ export class Bot {
         // Try the next one.
       }
     }
-    console.error(`Could not post the scores in channel ${channelId}. Give the bot "Send Messages" there.`);
+    console.error('Could not post the scores. Give the bot "Send Messages" in that channel.');
   }
 
   #recentIn(channelId: string) {
@@ -252,6 +257,7 @@ export class Bot {
   }
 
   async #handle(interaction: Interaction): Promise<void> {
+    if (await answerMyData(interaction, this.#backups)) return;
     if (interaction.isAutocomplete()) {
       await this.#suggest(interaction);
     } else if (interaction.isChatInputCommand() && interaction.commandName === 'kakitori') {
@@ -276,7 +282,7 @@ export class Bot {
       let current = interaction.options.data.length ? null : this.#quizzes.current(interaction.channelId);
       let next = '';
       if (!current) {
-        current = this.#quizzes.choose(interaction.channelId, settings, interaction.user.id);
+        current = this.#quizzes.choose(interaction.channelId, settings, interaction.user.id, interaction.guildId);
         if (current) {
           next = `\nAfter this quiz: ${describeRules(settings)}. To play that now, press End quiz in the canvas.`;
         }

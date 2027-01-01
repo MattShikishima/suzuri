@@ -12,6 +12,7 @@ import {
   SnowflakeUtil,
   Status,
 } from 'discord.js';
+import type { Backups } from '../server/backups.ts';
 import { Bot, findDecks, formatResults, identify } from '../server/discord.ts';
 import type { Question } from '../server/questions.ts';
 import type { Quizzes } from '../server/web.ts';
@@ -20,7 +21,7 @@ import type { Settings } from '../shared/protocol.ts';
 const credentials = { clientId: 'app', clientSecret: 'secret', token: 'token' };
 
 /** Stand in for Discord. `usersByAttempt` is who it lists each time we ask. */
-function fakeDiscord(t: TestContext, usersByAttempt: string[][]) {
+function fakeDiscord(t: TestContext, usersByAttempt: string[][], guild?: string) {
   const calls: { url: string; init: RequestInit }[] = [];
   let attempt = 0;
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
@@ -28,7 +29,7 @@ function fakeDiscord(t: TestContext, usersByAttempt: string[][]) {
     if (url.endsWith('/oauth2/token')) return Response.json({ access_token: 'access' });
     if (url.endsWith('/users/@me')) return Response.json({ id: '1', username: 'aki', global_name: 'Aki' });
     const users = usersByAttempt[Math.min(attempt++, usersByAttempt.length - 1)]!;
-    return Response.json({ users, location: { channel_id: 'channel' } });
+    return Response.json({ users, location: { channel_id: 'channel', ...(guild && { guild_id: guild }) } });
   });
   return calls;
 }
@@ -40,9 +41,22 @@ test('identifies a player and their channel', async (t) => {
     name: 'Aki',
     room: 'i-1',
     channelId: 'channel',
+    guildId: null,
   });
   assert.equal(String(calls[0]!.init.body), 'client_id=app&client_secret=secret&grant_type=authorization_code&code=code');
   assert.equal(calls.at(-1)!.url, 'https://discord.com/api/v10/applications/app/activity-instances/i-1');
+  fakeDiscord(t, [['1']], 'guild');
+  assert.equal((await identify(credentials, 'code', 'i-1', 0)).guildId, 'guild');
+});
+
+test('says what went wrong with a login, but not in which channel', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.includes('activity-instances')) return new Response('', { status: 404 });
+    return Response.json({ access_token: 'access', id: '1', username: 'aki', global_name: 'Aki' });
+  });
+  await assert.rejects(identify(credentials, 'code', 'i-1-gc-222-333', 0), {
+    message: 'Discord /applications/app/activity-instances: HTTP 404',
+  });
 });
 
 test('rejects someone who is not in the Activity', async (t) => {
@@ -85,6 +99,8 @@ test('formats results, with shared places and a length limit', () => {
 });
 
 const NO_QUIZZES: Quizzes = { current: () => null, choose: () => null };
+/** Only /mydata needs them, which has tests of its own. */
+const NO_BACKUPS = {} as Backups;
 
 test('stays up when Discord has a problem', async (t) => {
   const logged = t.mock.method(console, 'error', () => {});
@@ -94,7 +110,7 @@ test('stays up when Discord has a problem', async (t) => {
     this.emit('error', new Error('connection lost'));
     return '';
   });
-  await new Bot(['諺'], NO_QUIZZES).start('token');
+  await new Bot(['諺'], NO_QUIZZES, NO_BACKUPS).start('token');
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(logged.mock.callCount(), 2);
 });
@@ -128,7 +144,7 @@ async function startBot(t: TestContext, quizzes = NO_QUIZZES) {
     client = this;
     return '';
   });
-  const bot = new Bot(DECKS, quizzes);
+  const bot = new Bot(DECKS, quizzes, NO_BACKUPS);
   await bot.start('token');
   const { actions, channels, guilds } = client as unknown as Internals;
   const guild = guilds._add({ id: 'g', unavailable: true });

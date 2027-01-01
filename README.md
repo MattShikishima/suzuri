@@ -35,6 +35,9 @@ question on a shared canvas (a Discord Activity), and the bot posts the scores.
 6. The canvas then lists every question, starting with those you missed. Open one to
    see everyone's writing. "Play your misses again" asks everyone each of them once.
 
+`/mydata` shows how many of your answers are saved, and lets you download or delete
+them, or say that nothing is to be saved. Only you can see the reply.
+
 You can write with a mouse, a pen or a finger. While a pen is around, touches don't
 write, so your palm can rest on the screen. The other end of the pen erases whole
 strokes. On a phone, one box is large, and you touch a small one to switch to it.
@@ -55,6 +58,8 @@ the 新字体 is wrong. After a hint, copying only the strokes it showed is not 
   - `grade.ts`: which answers count. It asks a neural network (`reader.ts`, which
     sees the pictures from `raster.ts`) and compares shapes (`recognise.ts`).
   - `compact.ts`: shrinks writing before players see each other's.
+  - `store.ts`: what is saved, encrypted by `seal.ts`. `backups.ts`: daily copies of it.
+    `mydata.ts`: the `/mydata` command.
 - `shared/protocol.ts`: messages between the two.
 - `scripts/`: import questions and stroke data into `data/`, and put the quiz on a server.
 - `infra/`: the settings of that server, and the scripts that run there.
@@ -130,7 +135,7 @@ deck, run `npm run dev -- 国字`.
    Install, add the `bot` scope and the Send Messages permission.
 3. **OAuth2**: add the redirect `https://127.0.0.1` and save. It is a placeholder.
 4. `cp .env.example .env`, then fill in the Client ID and Client Secret (OAuth2
-   page) and the token (Bot page).
+   page), the token (Bot page) and a key of your own for what is saved.
 5. Start the quiz:
 
        npm start
@@ -154,6 +159,11 @@ open canvases connect again by themselves.
 Without the bot in the server, scores are posted as a reply to the last
 `/kakitori` or 書く press, which Discord only allows for 15 minutes. `/kakitori` says
 so in a private note.
+
+Discord requires a privacy policy. `client/public/privacy.html` is one for a quiz among
+friends, on a server in Germany. Check that it is true for yours. Then enter its
+address, `https://quiz.example.org/privacy.html`, as the Privacy Policy URL on the **General
+Information** page. `/mydata` links to it.
 
 The environment variables `HOST` and `PORT` change where the quiz listens. `/healthz`
 shows its version, how many quizzes are running and whether the bot is connected.
@@ -208,11 +218,45 @@ Later on:
 
       git archive HEAD infra | ssh suzuri 'tar x && doas infra/setup.sh quiz.example.org'
 
+### What is saved
+
+`/var/lib/suzuri/suzuri.db` has how everyone who plays did on each question, what was last
+chosen in each channel of a server, and what each player lets it save. It is an SQLite file.
+Everything that would say who somebody is, and handwriting, is encrypted with the `STORE_KEY`
+from `.env`.
+
+Every day the quiz puts a copy into `/var/lib/suzuri/backups`, and it keeps the last 30.
+What a player deletes is deleted from all of them. To have the newest one on your PC as
+well, run `npm run get-backup`, or let `crontab -e` do it every hour while the PC is on:
+
+    17 * * * * cd ~/suzuri && npm run -s get-backup
+
+It goes to `data/backup.db`, unless it is damaged or the server has started a new file. It
+complains if the server has made no backup for two days.
+
+To go back to one of the copies on the server, choose it from
+`ssh suzuri doas ls /var/lib/suzuri/backups` and put it next to the file in use:
+
+    ssh suzuri doas install -o suzuri -g suzuri -m 600 /var/lib/suzuri/backups/2027-01-01.db /var/lib/suzuri/restored
+
+If the server is lost, set up a new one, send the credentials with the same `STORE_KEY`,
+deploy, and send it the copy from your PC instead:
+
+    ssh suzuri doas install -o suzuri -g suzuri -m 600 /dev/stdin /var/lib/suzuri/restored < data/backup.db
+
+Once that has worked, swap them:
+
+    ssh suzuri 'doas systemctl stop suzuri && doas sh -c "cd /var/lib/suzuri && mv restored suzuri.db && rm -f suzuri.db-*" && doas systemctl start suzuri'
+
+The copy on your PC doesn't know what players have deleted or chosen in `/mydata` since it
+was fetched, so ask them to do that again.
+
 ### Test with a second app
 
 To try changes on your PC while others play on the server, create a second app with
 steps 1 to 4 of [Run it in Discord](#run-it-in-discord), but put its credentials in
-`.env.dev`. Then continue there with `npm run start:dev` instead of `npm start`.
+`.env.dev`, with the same `STORE_KEY`. Then continue there with `npm run start:dev` instead
+of `npm start`.
 
 You can also try out the server itself with the second app before you move the first
 one: use `.env.dev` in step 3, and change the URL mapping of the second app.
@@ -264,10 +308,9 @@ own writing, run `npm run samples` and copy the kanji it shows. They are saved i
 `data/samples`, which git ignores.
 
 Answers that got the point through 合ってるはず are test cases too, and the benchmark
-counts how many of them are accepted now. `npm run dev` saves them there as well.
-`npm start` only saves your own, and only if you set `SAVE_SAMPLES_OF` in `.env` to
-your Discord user ID. Other players' writing is never saved. A quiz on a server
-saves it there, and `npm run get-samples` copies it here.
+counts how many of them are accepted now. `npm run dev` always saves them. In Discord, only
+those of players who choose so in `/mydata` are saved, and the benchmark finds them in
+`data/backup.db`, without whose they are.
 
 ## Stroke data
 

@@ -3,6 +3,7 @@ import { beforeEach, mock, test } from 'node:test';
 import { type FlatStroke, missedBy, type Settings, type Writing } from '../shared/protocol.ts';
 import {
   AFTER_FIRST,
+  type Answer,
   EMPTY_LIMIT,
   Game,
   type GameOptions,
@@ -28,7 +29,7 @@ const QUIET: Omit<GameOptions, 'decks'> = {
   onChange: () => {},
   onTimeUp: () => {},
   onReveal: () => {},
-  onGranted: () => {},
+  onAnswers: () => {},
   onOver: () => {},
   onEmpty: () => {},
 };
@@ -36,7 +37,7 @@ const QUIET: Omit<GameOptions, 'decks'> = {
 const ask = (...questions: Deck['questions']) => () => [{ name: '諺', questions }];
 let summaries: Summary[];
 let revealed: Writing[][];
-let granted: { id: string; answers: string[]; boxes: FlatStroke[][] }[];
+let answered: Answer[];
 let emptied: number;
 let game: Game;
 
@@ -46,7 +47,7 @@ beforeEach(() => {
   mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   summaries = [];
   revealed = [];
-  granted = [];
+  answered = [];
   emptied = 0;
   game = new Game({
     ...QUIET,
@@ -56,7 +57,7 @@ beforeEach(() => {
     // As if every page answered at once that there is nothing more.
     onTimeUp: (number) => game.finish(number),
     onReveal: (writing) => revealed.push(writing),
-    onGranted: (id, { answers }, boxes) => granted.push({ id, answers, boxes }),
+    onAnswers: (answers) => answered.push(...answers),
     onOver: (summary) => summaries.push(summary),
     onEmpty: () => emptied++,
   });
@@ -66,6 +67,13 @@ beforeEach(() => {
 
 const player = (id: string) => game.view().players.find((player) => player.id === id)!;
 const score = (id: string) => player(id).score;
+
+/** How everyone did since the last time, as [player, question, outcome, tries, hints, seconds]. */
+function outcomes() {
+  return answered.splice(0).map(({ player, number, outcome, tries, hints, time }) => {
+    return [player, number, outcome, tries, hints, time === null ? null : time / 1000];
+  });
+}
 
 /** End a question that Aki was refused on and Ben gave up. */
 function refuseAki(number: number): void {
@@ -484,9 +492,11 @@ test('hands over the last answer that was granted, just as it came', () => {
   refuseAki(1);
   assert.notDeepEqual(game.writing![0]!.boxes, REFUSED, 'others get less detail');
   game.appeal('a', 1);
-  assert.deepEqual(granted, []);
+  assert.deepEqual(outcomes(), [['a', 1, 'gave up', 2, 0, 0], ['b', 1, 'gave up', 0, 0, 0]]);
   game.agree('b', 1, 'a');
-  assert.deepEqual(granted, [{ id: 'a', answers: ['匕首', '合口'], boxes: REFUSED }]);
+  const [{ boxes } = {}] = answered;
+  assert.deepEqual(boxes, REFUSED);
+  assert.deepEqual(outcomes(), [['a', 1, 'appealed', 2, 0, 0]]);
 });
 
 test('keeps writing to itself that was granted after a hint', () => {
@@ -496,7 +506,83 @@ test('keeps writing to itself that was granted after a hint', () => {
   game.appeal('a', 1);
   game.agree('b', 1, 'a');
   assert.equal(score('a'), 1);
-  assert.deepEqual(granted, []);
+  const granted = answered.at(-1)!;
+  assert.deepEqual([granted.player, granted.outcome, granted.hints, granted.boxes], ['a', 'appealed', 1, undefined]);
+});
+
+test('reports how everyone who plays did on a question', () => {
+  game.join('c', 'Chi');
+  game.join('d', 'Dai');
+  game.start('d');
+  mock.timers.tick(2000);
+  game.submit('a', 1, RIGHT, []);
+  game.submit('b', 1, WRONG, []);
+  game.hint('c', 1);
+  mock.timers.tick(3000);
+  game.submit('b', 1, WRONG, []);
+  game.submit('b', 1, RIGHT, []);
+  mock.timers.tick(AFTER_FIRST);
+  // A hint that was not enough is a try. Dai only watches.
+  assert.equal(answered[0]!.players, 3);
+  assert.deepEqual(outcomes(), [
+    ['a', 1, 'right', 1, 0, 2],
+    ['b', 1, 'retried', 3, 0, 5],
+    ['c', 1, 'wrong', 0, 1, 2],
+  ]);
+
+  mock.timers.tick(REVEAL);
+  game.submit('a', 2, WRONG, []);
+  game.leave('a');
+  game.leave('c');
+  game.giveUp('b', 2);
+  game.giveUp('d', 2);
+  assert.deepEqual(
+    answered.map(({ quiz, kind, deck, question, players }) => [quiz === answered[0]!.quiz, kind, deck, question.answers[0], players]),
+    Array(3).fill([true, 'quiz', '諺', '匕首', 4]),
+  );
+  // Someone who left may have tried it before.
+  assert.deepEqual(outcomes(), [['a', 2, 'wrong', 1, 0, 0], ['b', 2, 'gave up', 0, 0, 0], ['d', 2, 'gave up', 0, 0, 0]]);
+});
+
+test('reports nobody who only watches', () => {
+  game.start('a');
+  mock.timers.tick(40_000);
+  assert.deepEqual(outcomes(), [], 'not even whoever pressed Start');
+  mock.timers.tick(REVEAL);
+  game.submit('b', 2, RIGHT, []);
+  game.giveUp('a', 2);
+  outcomes();
+  game.join('c', 'Chi');
+  mock.timers.tick(REVEAL);
+  game.giveUp('a', 3);
+  mock.timers.tick(40_000);
+  assert.deepEqual(outcomes(), [['a', 3, 'gave up', 0, 0, 0], ['b', 3, 'blank', 0, 0, null]]);
+});
+
+test('reports nobody who was still writing when the quiz was ended', () => {
+  game.start('a');
+  game.submit('a', 1, WRONG, []);
+  game.submit('b', 1, RIGHT, []);
+  game.end();
+  assert.deepEqual(outcomes(), [['b', 1, 'right', 1, 0, 0]]);
+  game.start('a');
+  game.submit('a', 2, WRONG, []);
+  game.end();
+  assert.deepEqual(outcomes(), []);
+  assert.equal(summaries.length, 2);
+});
+
+test('tells quizzes apart, and rounds of misses from others', () => {
+  game.start('a');
+  game.giveUp('a', 1);
+  game.giveUp('b', 1);
+  game.end();
+  game.startMisses('a');
+  game.giveUp('a', 2);
+  game.giveUp('b', 2);
+  game.end();
+  assert.deepEqual(answered.map(({ kind }) => kind), ['quiz', 'quiz', 'again', 'again']);
+  assert.equal(new Set(answered.map(({ quiz }) => quiz)).size, 2);
 });
 
 test('only lets a player ask while the answer to that question is shown', () => {

@@ -12,6 +12,7 @@ ExecStart=/usr/bin/node server/index.ts
 Environment=HOST=127.0.0.1
 EnvironmentFile=/etc/suzuri/env
 StateDirectory=suzuri
+StateDirectoryMode=0700
 # It uses about 300 MB.
 MemoryMax=800M
 # It ends the running quizzes and posts their scores first.

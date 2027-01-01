@@ -178,17 +178,18 @@ test('deploys nothing with uncommitted changes, or when a step fails', { timeout
 test('sends only the credentials, and never shows them', (t) => {
   const { pc, server, run, calls } = setUp(t);
   const file = join(pc, '.env.dev');
-  const secrets = 'VITE_DISCORD_CLIENT_ID=12\nDISCORD_CLIENT_SECRET="s3cr-et" # Bot page\nDISCORD_TOKEN=t0k.en_';
+  const key = 'ab'.repeat(32);
+  const secrets = `VITE_DISCORD_CLIENT_ID=12\nDISCORD_CLIENT_SECRET="s3cr-et" # Bot page\nDISCORD_TOKEN=t0k.en_\nSTORE_KEY=${key}`;
   writeFileSync(file, `${secrets}\nOTHER=0ther\n`);
   const send = () => run(process.execPath, 'scripts/set-credentials.ts', '.env.dev');
   const sent = send();
   assert.equal(sent.status, 0, sent.output);
   const saved = readFileSync(join(server, 'env'), 'utf8');
-  assert.equal(saved, 'VITE_DISCORD_CLIENT_ID=12\nDISCORD_CLIENT_SECRET=s3cr-et\nDISCORD_TOKEN=t0k.en_\n# complete\n');
+  assert.equal(saved, `VITE_DISCORD_CLIENT_ID=12\nDISCORD_CLIENT_SECRET=s3cr-et\nDISCORD_TOKEN=t0k.en_\nSTORE_KEY=${key}\n# complete\n`);
   assert.equal(statSync(join(server, 'env')).mode & 0o777, 0o600);
   const log = calls();
   assert.equal(log.at(-1), 'systemctl try-restart suzuri');
-  assert.doesNotMatch(sent.output + log.join(), /s3cr|t0k|0ther/);
+  assert.doesNotMatch(sent.output + log.join(), /s3cr|t0k|abab|0ther/);
 
   for (const wrong of ['DISCORD_TOKEN=', "DISCORD_TOKEN='t0k $en'"]) {
     writeFileSync(file, `${secrets}\n${wrong}\n`);
@@ -197,7 +198,24 @@ test('sends only the credentials, and never shows them', (t) => {
     assert.match(output, /DISCORD_TOKEN/);
     assert.doesNotMatch(output, /s3cr|t0k/);
   }
+  // Another key could not read what is saved there.
+  for (const [other, problem] of [
+    ['cd'.repeat(32), /The server has another STORE_KEY/],
+    [key.slice(1), /STORE_KEY in \.env\.dev must have 64 hexadecimal digits/],
+  ] as const) {
+    writeFileSync(file, `${secrets}\nSTORE_KEY=${other}\n`);
+    const { status, output } = send();
+    assert.equal(status, 1);
+    assert.match(output, problem);
+    assert.doesNotMatch(output, /cdcd|abab/);
+    assert.equal(readFileSync(join(server, 'env'), 'utf8'), saved);
+  }
+  writeFileSync(file, secrets.replace('t0k', 't1k'));
+  assert.equal(send().status, 0);
+  assert.match(readFileSync(join(server, 'env'), 'utf8'), /^DISCORD_TOKEN=t1k\.en_\nSTORE_KEY=(ab){32}$/m);
   writeFileSync(file, secrets);
+  assert.equal(send().status, 0);
+  calls();
   // The connection ends too early.
   for (const bytes of [0, 40]) {
     writeFileSync(join(pc, '../bin/ssh'), `#!/bin/bash\nshift; head -c ${bytes} | bash -c "$*"\nexit 255\n`);

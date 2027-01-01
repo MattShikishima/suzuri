@@ -5,7 +5,7 @@ import { extname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { FlatStroke, Settings, ToClient, ToServer } from '../shared/protocol.ts';
-import { Game, type GameOptions, type Summary } from './game.ts';
+import { type Answer, Game, type GameOptions, type Summary } from './game.ts';
 import { readMessage } from './messages.ts';
 import type { Reading } from './reader.ts';
 
@@ -15,21 +15,29 @@ export interface Identity {
   /** Players with the same room share a game. */
   room: string;
   channelId: string | null;
+  /** The Discord server, or null for direct messages. */
+  guildId: string | null;
 }
 
-export interface WebOptions extends Pick<GameOptions, 'decks' | 'grade' | 'strokes' | 'onGranted'> {
+export interface WebOptions extends Pick<GameOptions, 'decks' | 'grade' | 'strokes'> {
   /** The folder with the built page. */
   site: string;
   /** The names of the decks and mixes to choose from. */
   names: readonly string[];
   /** The settings of a channel until somebody there chooses others. */
   usual: Settings;
+  /** What was chosen last in each channel, before this server started. */
+  chosen: ReadonlyMap<string, Settings>;
+  /** Somebody has chosen other settings for a channel of a Discord server. */
+  onChosen: (channelId: string, settings: Settings) => void;
   /** Have the network look at each box. */
   read: (boxes: FlatStroke[][]) => Promise<Reading[]>;
   /** Check a player's Discord login. Throws if it isn't valid. */
   identify: (code: string, instanceId: string) => Promise<Identity>;
   /** Let anyone in without Discord. Only for testing on your own machine. */
   allowGuests: boolean;
+  /** How everyone who plays did on a question, in which Discord server. See GameOptions. */
+  onAnswers: (guildId: string | null, answers: Answer[]) => void;
   /** Done once the scores are posted. */
   onOver: (channelId: string | null, summary: Summary) => Promise<void>;
   /** `bot` is whether it is connected to Discord, or null if there is none. */
@@ -41,7 +49,7 @@ export interface Quizzes {
   /** The settings of a quiz that is being played in this channel, or that somebody there is about to start. */
   current: (channelId: string) => Settings | null;
   /** Use new settings in this channel. Returns those of a quiz that goes on first. */
-  choose: (channelId: string, settings: Settings, by: string) => Settings | null;
+  choose: (channelId: string, settings: Settings, by: string, guildId: string | null) => Settings | null;
 }
 
 export interface Web extends Quizzes {
@@ -53,6 +61,7 @@ export interface Web extends Quizzes {
 interface Room {
   game: Game;
   channelId: string | null;
+  guildId: string | null;
   /** Every open connection, and whose it is. */
   sockets: Map<WebSocket, string>;
   /** When each player may submit again. */
@@ -110,7 +119,7 @@ export function startWeb(options: WebOptions): Web {
 
   const rooms = new Map<string, Room>();
   /** What was chosen last in each channel. */
-  const chosen = new Map<string | null, Settings>();
+  const chosen = new Map<string | null, Settings>(options.chosen);
   /** Lets a player whose connection dropped come back without logging in again. */
   const sessions = new Map<string, Identity>();
   let guests = 0;
@@ -118,7 +127,7 @@ export function startWeb(options: WebOptions): Web {
   const posts = new Set<Promise<void>>();
   let stopping = false;
 
-  function openRoom({ room: key, channelId }: Identity): Room {
+  function openRoom({ room: key, channelId, guildId }: Identity): Room {
     const existing = rooms.get(key);
     if (existing) return existing;
     const sockets: Room['sockets'] = new Map();
@@ -139,6 +148,7 @@ export function startWeb(options: WebOptions): Web {
         room.owing.clear();
         sendAll({ type: 'writing', writing });
       },
+      onAnswers: (answers) => options.onAnswers(guildId, answers),
       onOver: (summary) => {
         const { review } = room.game;
         if (review) sendAll({ type: 'review', questions: review });
@@ -153,7 +163,7 @@ export function startWeb(options: WebOptions): Web {
         for (const [session, identity] of sessions) if (identity.room === key) sessions.delete(session);
       },
     });
-    const room: Room = { game, channelId, sockets, freeAt: new Map(), owing: new Set(), lasts: new Map() };
+    const room: Room = { game, channelId, guildId, sockets, freeAt: new Map(), owing: new Set(), lasts: new Map() };
     rooms.set(key, room);
     return room;
   }
@@ -227,7 +237,9 @@ export function startWeb(options: WebOptions): Web {
         } else if (message.type === 'choose') {
           const settings = { ...room.game.settings, ...message.settings };
           // Not while somebody else has just pressed Start.
-          if (!room.game.playing && options.names.includes(settings.deck)) choose(room.channelId, settings, id);
+          if (!room.game.playing && options.names.includes(settings.deck)) {
+            choose(room.channelId, settings, id, room.guildId);
+          }
         } else if (message.type === 'look') {
           // Drawings are large, so don't let more and more of them wait to be sent.
           const drawings = socket.bufferedAmount < MOST_WAITING && room.game.drawings(message.number);
@@ -279,7 +291,7 @@ export function startWeb(options: WebOptions): Web {
         if (!options.allowGuests) return reject('Open this from Discord with /kakitori');
         const id = `guest-${++guests}`;
         const name = message.name.trim().slice(0, 32) || `Guest ${guests}`;
-        enter({ id, name, room: 'local', channelId: null }, randomUUID());
+        enter({ id, name, room: 'local', channelId: null, guildId: null }, randomUUID());
       } else if (message.type === 'join') {
         loggingIn = true;
         try {
@@ -328,8 +340,10 @@ export function startWeb(options: WebOptions): Web {
   const gamesIn = (channelId: string | null) =>
     [...rooms.values()].filter((room) => room.channelId === channelId).map(({ game }) => game);
 
-  function choose(channelId: string | null, settings: Settings, by: string): Settings | null {
+  function choose(channelId: string | null, settings: Settings, by: string, guildId: string | null): Settings | null {
     chosen.set(channelId, settings);
+    // A channel for direct messages would say who chose them.
+    if (channelId && guildId) options.onChosen(channelId, settings);
     const goingOn = gamesIn(channelId).map((game) => game.settingsChosen(by));
     return goingOn.find((settings) => settings) ?? null;
   }

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   type AskedQuestion,
   EXTRA_SECONDS,
@@ -41,6 +42,38 @@ export interface Summary {
   questions: { question: Question; solvedBy: string[]; hinted: string[] }[];
 }
 
+/**
+ * What a player made of a question: `retried` means right in the end, `appealed` refused but
+ * right after all, `wrong` also that hints were not enough, and `blank` that they did nothing.
+ */
+export type Outcome = 'right' | 'retried' | 'appealed' | 'wrong' | 'gave up' | 'blank';
+
+/** How one player did on one question. */
+export interface Answer {
+  player: string;
+  /** Different for every quiz. */
+  quiz: string;
+  /** That of the question, which no other in the same quiz has. */
+  number: number;
+  /** How many people have tried a question of this quiz so far. */
+  players: number;
+  /** `again` in a round of misses, whose answers were on show just before. */
+  kind: 'quiz' | 'again';
+  deck: string;
+  question: Question;
+  outcome: Outcome;
+  /** How often they submitted something. */
+  tries: number;
+  hints: number;
+  /** From when the question appeared until they last submitted something, took a hint or gave up, in ms. */
+  time: number | null;
+  /**
+   * The writing as it came, if it was refused but got the point after all. Not after a hint, as
+   * that could have been the reason for refusing it.
+   */
+  boxes?: FlatStroke[][];
+}
+
 /** A question that is over. */
 interface Asked extends Pick<AskedQuestion, 'number' | 'prompt' | 'players' | 'solvedBy' | 'hinted'> {
   /** The name of its deck. */
@@ -63,10 +96,10 @@ export interface GameOptions {
   /** A question ended. Called just before onChange. */
   onReveal: (writing: Writing[]) => void;
   /**
-   * A refused answer got the point after all, without a hint, which could have been the
-   * reason for refusing it. `boxes` is the writing as it came.
+   * How everyone did on a question that is over, without those who have only watched so far.
+   * Called again for a refused answer that gets the point after all.
    */
-  onGranted: (id: string, question: Question, boxes: FlatStroke[][]) => void;
+  onAnswers: (answers: Answer[]) => void;
   onOver: (summary: Summary) => void;
   /** Everyone has been gone for EMPTY_LIMIT. */
   onEmpty: () => void;
@@ -90,13 +123,17 @@ export class Game {
   #turns: Pick<Deck, 'name' | 'questions'>[] = [];
   /** What is still to come if this quiz asks the misses of the last one. */
   #misses: Pick<Asked, 'deck' | 'question'>[] = [];
+  #quiz = '';
   #question: Question | null = null;
   /** The deck of that question. */
   #deck = '';
   #number = 0;
   #asked: Asked[] = [];
-  /** Everyone who has tried the current question, and how many in a row nobody tried. */
-  #tried = new Set<string>();
+  /** When the current question appeared. */
+  #askedAt = 0;
+  /** Everyone who has tried it, how often they submitted something, and how long after it appeared they last did anything. */
+  #tried = new Map<string, Pick<Answer, 'tries' | 'time'>>();
+  /** How many questions in a row nobody tried. */
   #idle = 0;
   /** Everyone who has tried a question in this game. */
   #active = new Set<string>();
@@ -209,6 +246,7 @@ export class Game {
 
   #begin(settings: Settings, by: string | null): void {
     this.#settings = settings;
+    this.#quiz = randomUUID();
     this.#turns = [];
     this.#idle = 0;
     this.#asked = [];
@@ -242,7 +280,7 @@ export class Game {
   submit(id: string, number: number, boxes: FlatStroke[][], readings: Reading[]): Grade | null {
     const player = this.#writer(id, number);
     if (!player) return null;
-    this.#try(id);
+    this.#try(id, 1);
     const grade = this.#options.grade(boxes, readings, this.#question!, this.#copyable(id, boxes));
     // Someone who was writing it again when the time ran out may still ask for the point for the whole word.
     const { answers } = this.#question!;
@@ -384,8 +422,9 @@ export class Game {
     return !this.#present.length;
   }
 
-  #try(id: string): void {
-    this.#tried.add(id);
+  #try(id: string, submitted = 0): void {
+    const tries = (this.#tried.get(id)?.tries ?? 0) + submitted;
+    this.#tried.set(id, { tries, time: Date.now() - this.#askedAt });
     this.#active.add(id);
   }
 
@@ -441,6 +480,7 @@ export class Game {
       player.appealed = false;
     }
     this.#phase = 'question';
+    this.#askedAt = Date.now();
     const extraKanji = [...this.#question.answers[0]!].length - 1;
     this.#setTimer((this.#settings.seconds + extraKanji * EXTRA_SECONDS) * 1000);
     this.#options.onChange();
@@ -476,17 +516,45 @@ export class Game {
   #record(): void {
     const all = [...this.#players.values()];
     const ids = (players: PlayerView[]) => players.map(({ id }) => id);
+    // Someone who left may still have tried.
+    const players = all.filter(({ id, connected }) => connected || this.#tried.has(id));
+    // If the quiz was ended early, those who were still writing had no fair chance.
+    const cutShort = this.#phase === 'question';
+    const answers = players
+      .filter(({ id, status }) => (cutShort ? status !== 'writing' : this.#active.has(id)))
+      .map((player) => this.#answer(player));
     this.#asked.push({
       number: this.#number,
       deck: this.#deck,
       question: this.#question!,
       prompt: this.#prompt(this.#question!),
-      // Someone who left may still have tried.
-      players: ids(all.filter(({ id, connected }) => connected || this.#tried.has(id))),
+      players: ids(players),
       solvedBy: ids(all.filter(({ status }) => status === 'correct')),
       hinted: ids(all.filter(({ hints }) => hints)),
       writing: [...this.#writing].map(([id, { boxes, ...rest }]) => ({ id, boxes: compact(boxes), ...rest })),
     });
+    if (answers.length) this.#options.onAnswers(answers);
+  }
+
+  /** How this player did on the current question. */
+  #answer({ id, status, hints }: PlayerView): Answer {
+    const { tries, time } = this.#tried.get(id) ?? { tries: 0, time: null };
+    let outcome: Outcome = time === null ? 'blank' : 'wrong';
+    if (status === 'correct') outcome = tries > 1 ? 'retried' : 'right';
+    else if (status === 'gave up') outcome = 'gave up';
+    return {
+      player: id,
+      quiz: this.#quiz,
+      number: this.#number,
+      players: this.#active.size,
+      kind: this.#settings.misses ? 'again' : 'quiz',
+      deck: this.#deck,
+      question: this.#question!,
+      outcome,
+      tries,
+      hints,
+      time,
+    };
   }
 
   #grant(player: PlayerView): void {
@@ -494,7 +562,8 @@ export class Game {
     player.appealing = false;
     player.score++;
     this.#asked.at(-1)!.solvedBy.push(player.id);
-    if (!player.hints) this.#options.onGranted(player.id, this.#question!, this.#writing.get(player.id)!.boxes);
+    const boxes = player.hints ? undefined : this.#writing.get(player.id)!.boxes;
+    this.#options.onAnswers([{ ...this.#answer(player), outcome: 'appealed', boxes }]);
   }
 
   #advance(): void {
